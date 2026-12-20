@@ -5,9 +5,9 @@ import Foundation
 import MacSystemBridge
 import Observation
 import SwiftUI
+import os
 
 /// MainActor Presentation Coordinator wired via pure Domain Protocols (Clean Architecture).
-/// Destroys transient windows and clears references immediately on dismiss to maintain < 25 MB idle footprint.
 @MainActor
 @Observable
 public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
@@ -31,7 +31,10 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
 
-    private let captureUseCase: CaptureScreenUseCase
+    private static let logger = Logger(subsystem: "com.mainlake.lakeshot", category: "Coordinator")
+    private var errorPanel: NSPanel?
+    private var errorDismissTask: Task<Void, Never>?
+    private var captureUseCase: CaptureScreenUseCase
     private let captureEngine: ScreenCaptureEngineProtocol
     private let recordingEngine: ScreenRecordingEngineProtocol
     private let exportService: ClipboardAndExportServiceProtocol
@@ -69,7 +72,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         scrollingCaptureEngine: ScrollingCaptureEngineProtocol? = nil,
         videoPostProcessor: VideoPostProcessingServiceProtocol? = nil,
         historyStore: CaptureHistoryStoreProtocol? = nil,
-        loginItemService: LoginItemServiceProtocol = MacLoginItemService()
+        loginItemService: LoginItemServiceProtocol = MacLoginItemService(),
+        startSystemIntegration: Bool = true
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -84,6 +88,11 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         self.postRecordingController = videoPostProcessor.map { PostRecordingExperienceController(service: $0) }
         super.init()
 
+        self.captureUseCase.onAutomaticCopyFailure = { [weak self] error in
+            Task { @MainActor in self?.report(error, "Could not copy the capture automatically.") }
+        }
+
+        guard startSystemIntegration else { return }
         let hk = GlobalHotkeyManager { [weak self] action in
             self?.handleGlobalHotkey(action)
         }
@@ -104,9 +113,15 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     public func refreshSystemContext() async {
         permissionStatus = await permissionService.currentStatus()
         availableMicrophones = await recordingEngine.availableMicrophones()
-        if permissionStatus.screenCaptureGranted,
-           let apps = try? await captureEngine.listCapturableApplications() {
-            runningApplications = apps
+        guard permissionStatus.screenCaptureGranted else {
+            runningApplications = []
+            return
+        }
+        do {
+            runningApplications = try await captureEngine.listCapturableApplications()
+        } catch {
+            runningApplications = []
+            report(error, "Could not refresh the application list.")
         }
     }
 
@@ -223,17 +238,15 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(90))
             do {
+                try await Task.sleep(for: .milliseconds(90))
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                 self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
                     guard let self else { return }
                     self.handleSelectionResult(result, snapshot: snapshot)
                 }
-            } catch LakeshotError.screenPermissionDenied {
-                self.openOnboardingWindow()
             } catch {
-                self.presentTransientStatus(error.localizedDescription)
+                self.report(error, "Could not prepare area selection.")
             }
         }
     }
@@ -248,13 +261,11 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         onDismissMenuPopover?()
         Task {
             do {
-                try? await Task.sleep(for: .milliseconds(120))
+                try await Task.sleep(for: .milliseconds(120))
                 let artifact = try await captureUseCase.captureFullscreen()
                 presentPostCaptureExperience(for: artifact)
-            } catch LakeshotError.screenPermissionDenied {
-                openOnboardingWindow()
             } catch {
-                presentTransientStatus(error.localizedDescription)
+                report(error, "Could not capture the display.")
             }
         }
     }
@@ -263,25 +274,24 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(90))
             do {
+                try await Task.sleep(for: .milliseconds(90))
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                 self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
                     guard let self else { return }
                     // IMPORTANT: copyToClipboard = false so the screenshot image NEVER overwrites extracted plain text!
-                    if case .area(let rect) = result,
-                       let artifact = try? self.captureUseCase.cropArea(
-                           from: snapshot,
-                           selectionRectInPoints: rect,
-                           copyToClipboard: false
-                       ) {
+                    guard case .area(let rect) = result else { return }
+                    do {
+                        let artifact = try self.captureUseCase.cropArea(
+                            from: snapshot, selectionRectInPoints: rect, copyToClipboard: false
+                        )
                         self.openInteractiveOCRStudio(for: artifact)
+                    } catch {
+                        self.report(error, "Could not crop the text selection.")
                     }
                 }
-            } catch LakeshotError.screenPermissionDenied {
-                self.openOnboardingWindow()
             } catch {
-                self.presentTransientStatus(error.localizedDescription)
+                self.report(error, "Could not prepare text selection.")
             }
         }
     }
@@ -403,7 +413,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 self.isScrollingCaptureActive = false
                 if let artifact {
                     if self.settings.copyToClipboardAutomatically {
-                        try? self.exportService.copyImageToClipboard(artifact)
+                        self.copyImage(artifact)
                     }
                     self.presentPostCaptureExperience(for: artifact)
                 } else if let failureMessage {
@@ -434,8 +444,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
-            try? await Task.sleep(for: .milliseconds(90))
             do {
+                try await Task.sleep(for: .milliseconds(90))
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                 self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
                     guard let self else { return }
@@ -457,7 +467,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                     }
                 }
             } catch {
-                self.openOnboardingWindow()
+                self.report(error, "Could not prepare the recording area.")
             }
         }
     }
@@ -496,14 +506,10 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 recordingPhase = .recording
                 recordingElapsedSeconds = 0
                 startRecordingTimer()
-            } catch LakeshotError.screenPermissionDenied {
-                recordingPhase = .idle
-                recordingEffectsController.stopEffects()
-                openOnboardingWindow()
             } catch {
                 recordingPhase = .idle
                 recordingEffectsController.stopEffects()
-                presentTransientStatus(error.localizedDescription)
+                report(error, "Could not start recording.")
             }
         }
     }
@@ -540,7 +546,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 }
             } catch {
                 recordingPhase = .idle
-                presentTransientStatus(error.localizedDescription)
+                report(error, "Could not finalize recording.")
             }
         }
     }
@@ -586,7 +592,13 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                     defaultOutputMode: self.settings.recording.multiWindowOutputMode,
                     defaultResolution: self.settings.recording.resolutionPreset,
                     onRefresh: { [weak self] in
-                        (try? await self?.captureUseCase.listOpenWindowsWithThumbnails()) ?? []
+                        guard let self else { return [] }
+                        do {
+                            return try await self.captureUseCase.listOpenWindowsWithThumbnails()
+                        } catch {
+                            self.report(error, "Could not refresh windows.")
+                            return []
+                        }
                     },
                     onDecide: { [weak self] decision in
                         guard let self else { return }
@@ -608,10 +620,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 self.windowPickerWindow = window
-            } catch LakeshotError.screenPermissionDenied {
-                self.openOnboardingWindow()
             } catch {
-                self.presentTransientStatus(error.localizedDescription)
+                self.report(error, "Could not list windows.")
             }
         }
     }
@@ -634,7 +644,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         case .fallbackToOnScreenCrosshair:
             Task { [weak self] in
                 guard let self else { return }
-                if let snapshot = try? await self.captureUseCase.prepareFreezeFrame() {
+                do {
+                    let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                     self.selectionController.present(snapshot: snapshot, initialMode: .singleWindow) { [weak self] res in
                         guard let self else { return }
                         if case .videoRecording = intent {
@@ -645,20 +656,28 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                             self.handleSelectionResult(res, snapshot: snapshot)
                         }
                     }
+                } catch {
+                    self.report(error, "Could not prepare window selection.")
                 }
             }
 
         case .captureSingleWindow(let windowID):
             Task {
-                if let artifact = try? await captureUseCase.captureSingleWindow(windowID: windowID) {
+                do {
+                    let artifact = try await captureUseCase.captureSingleWindow(windowID: windowID)
                     presentPostCaptureExperience(for: artifact)
+                } catch {
+                    report(error, "Could not capture the selected windows.")
                 }
             }
 
         case .captureMultipleWindows(let windowIDs, let layout):
             Task {
-                if let artifact = try? await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: layout) {
+                do {
+                    let artifact = try await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: layout)
                     presentPostCaptureExperience(for: artifact)
+                } catch {
+                    report(error, "Could not capture the selected windows.")
                 }
             }
 
@@ -698,17 +717,18 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
 
             switch action {
             case .returnToPreviewMenu:
-                try? self.exportService.copyImageToClipboard(editedArtifact)
+                self.copyImage(editedArtifact)
                 self.presentPostCaptureExperience(for: editedArtifact)
             case .pinToScreen:
                 self.pinArtifactWithFullActions(editedArtifact)
             case .copyAndClose:
-                try? self.exportService.copyImageToClipboard(editedArtifact)
-                self.presentTransientStatus("Copied annotated capture to clipboard")
+                if self.copyImage(editedArtifact) {
+                    self.presentTransientStatus("Copied annotated capture to clipboard")
+                }
             case .saveToDisk:
                 self.saveArtifactToConfiguredFolder(editedArtifact, reveal: true)
             case .shareAirDrop:
-                if let url = try? self.exportService.writeTemporaryDragFile(editedArtifact, format: self.settings.defaultImageFormat) {
+                if let url = self.temporaryFile(editedArtifact) {
                     MacSharingBridge.shareViaAirDrop(fileURL: url)
                 }
             }
@@ -812,8 +832,9 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
 
     public func copyRecentCapture(_ entry: CaptureHistoryEntry) {
         withRecentArtifact(entry) { coordinator, artifact in
-            try? coordinator.exportService.copyImageToClipboard(artifact)
-            coordinator.presentTransientStatus("Copied capture to clipboard")
+            if coordinator.copyImage(artifact) {
+                coordinator.presentTransientStatus("Copied capture to clipboard")
+            }
         }
     }
 
@@ -857,7 +878,11 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         guard historyRegisteredIDs.insert(artifact.id).inserted else { return }
         let limits = settings.captureHistoryLimits
         enqueueHistoryWork { store in
-            _ = try? store.add(artifact, replacing: replacedID, limits: limits)
+            do {
+                _ = try store.add(artifact, replacing: replacedID, limits: limits)
+            } catch {
+                Self.logger.error("Could not store capture in history: \(error.localizedDescription, privacy: .private)")
+            }
         }
     }
 
@@ -920,18 +945,24 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 let artifact = try captureUseCase.cropArea(from: snapshot, selectionRectInPoints: rect)
                 presentPostCaptureExperience(for: artifact)
             } catch {
-                presentTransientStatus(error.localizedDescription)
+                report(error, "Could not crop the selection.")
             }
         case .singleWindow(let windowID):
             Task {
-                if let artifact = try? await captureUseCase.captureSingleWindow(windowID: windowID) {
+                do {
+                    let artifact = try await captureUseCase.captureSingleWindow(windowID: windowID)
                     presentPostCaptureExperience(for: artifact)
+                } catch {
+                    report(error, "Could not capture the selected windows.")
                 }
             }
         case .multipleWindows(let windowIDs):
             Task {
-                if let artifact = try? await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: .sideBySide) {
+                do {
+                    let artifact = try await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: .sideBySide)
                     presentPostCaptureExperience(for: artifact)
+                } catch {
+                    report(error, "Could not capture the selected windows.")
                 }
             }
         }
@@ -942,7 +973,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
             guard let self else { return }
             switch action {
             case .copy:
-                try? self.exportService.copyImageToClipboard(pinnedArtifact)
+                self.copyImage(pinnedArtifact)
             case .save:
                 self.saveArtifactToConfiguredFolder(pinnedArtifact, reveal: true)
             case .editInStudio:
@@ -960,7 +991,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
             return
         }
 
-        let tempDragURL = try? exportService.writeTemporaryDragFile(artifact, format: settings.defaultImageFormat)
+        let tempDragURL = temporaryFile(artifact)
         quickOverlayController.present(
             artifact: artifact,
             dragFileURL: tempDragURL,
@@ -970,7 +1001,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
             guard let self else { return }
             switch action {
             case .copy:
-                try? self.exportService.copyImageToClipboard(artifact)
+                self.copyImage(artifact)
             case .save:
                 self.saveArtifactToConfiguredFolder(artifact, reveal: true)
             case .annotate:
@@ -981,7 +1012,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 self.quickOverlayController.dismiss()
                 self.openInteractiveOCRStudio(for: artifact)
             case .airDrop:
-                if let url = tempDragURL ?? (try? self.exportService.writeTemporaryDragFile(artifact, format: self.settings.defaultImageFormat)) {
+                if let url = tempDragURL ?? self.temporaryFile(artifact) {
                     MacSharingBridge.shareViaAirDrop(fileURL: url)
                 }
             case .dismiss:
@@ -992,11 +1023,14 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
 
     private func saveArtifactToConfiguredFolder(_ artifact: CapturedArtifact, reveal: Bool) {
         let dirURL = URL(fileURLWithPath: settings.saveDirectoryPath, isDirectory: true)
-        if let savedURL = try? exportService.saveArtifact(artifact, format: settings.defaultImageFormat, directoryURL: dirURL) {
+        do {
+            let savedURL = try exportService.saveArtifact(artifact, format: settings.defaultImageFormat, directoryURL: dirURL)
             presentTransientStatus("Saved \(savedURL.lastPathComponent)")
             if reveal {
                 MacSharingBridge.revealInFinder(savedURL)
             }
+        } catch {
+            report(error, "Could not save the capture. Check the save folder and format.")
         }
     }
 
@@ -1004,7 +1038,13 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         closeOCRWindow()
         Task { [weak self] in
             guard let self else { return }
-            let blocks = (try? await self.exportService.recognizeTextBlocksOffline(in: artifact.image)) ?? []
+            let blocks: [OCRTextBlock]
+            do {
+                blocks = try await self.exportService.recognizeTextBlocksOffline(in: artifact.image)
+            } catch {
+                self.report(error, "Text recognition failed.")
+                return
+            }
             let fullPlainText = blocks.map(\.text).joined(separator: "\n")
 
             if !fullPlainText.isEmpty {
@@ -1054,11 +1094,69 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         ocrWindow = nil
     }
 
+    @discardableResult
+    private func copyImage(_ artifact: CapturedArtifact) -> Bool {
+        do {
+            try exportService.copyImageToClipboard(artifact)
+            return true
+        } catch {
+            report(error, "Could not copy the image to the clipboard.")
+            return false
+        }
+    }
+
+    private func temporaryFile(_ artifact: CapturedArtifact) -> URL? {
+        do {
+            return try exportService.writeTemporaryDragFile(artifact, format: settings.defaultImageFormat)
+        } catch {
+            report(error, "Could not prepare the file for dragging or sharing.")
+            return nil
+        }
+    }
+
+    private func report(_ error: Error, _ operation: StaticString) {
+        guard !(error is CancellationError) else { return }
+        // The reason may contain paths, so unified logging redacts it outside a debugger.
+        let reason = error.localizedDescription
+        Self.logger.error("\(operation.description, privacy: .public) \(reason, privacy: .private)")
+        let message = "\(operation) \(reason)"
+        if case LakeshotError.screenPermissionDenied = error {
+            openOnboardingWindow()
+            return
+        }
+        presentTransientStatus(message)
+        // The menu usually closes before capture. Keep errors visible without taking focus.
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let panel = errorPanel ?? NSPanel(
+            contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false
+        )
+        panel.level = .statusBar
+        panel.ignoresMouseEvents = true
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let view = NSHostingView(rootView: Label(message, systemImage: "exclamationmark.triangle")
+            .frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding())
+        panel.contentView = view
+        panel.setContentSize(view.fittingSize)
+        panel.setFrameTopLeftPoint(NSPoint(
+            x: screen.visibleFrame.midX - panel.frame.width / 2, y: screen.visibleFrame.maxY - 16
+        ))
+        panel.orderFrontRegardless()
+        errorPanel = panel
+        errorDismissTask?.cancel()
+        errorDismissTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            self?.errorPanel?.orderOut(nil)
+            self?.errorPanel = nil
+        }
+    }
+
     private func startRecordingTimer() {
         recordingTimerTask?.cancel()
         recordingTimerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !Task.isCancelled, let self, self.isRecordingVideo else { break }
                 self.recordingElapsedSeconds += 1
             }
@@ -1068,7 +1166,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     private func presentTransientStatus(_ message: String) {
         statusBannerMessage = message
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
+            do { try await Task.sleep(for: .seconds(3.5)) } catch { return }
             if self?.statusBannerMessage == message {
                 self?.statusBannerMessage = nil
             }

@@ -38,7 +38,9 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
         }
         let pasteboard = targetPasteboard
         pasteboard.clearContents()
-        pasteboard.writeObjects([nsImage])
+        guard pasteboard.writeObjects([nsImage]) else {
+            throw LakeshotError.exportFailed(reason: "Clipboard write failed.")
+        }
     }
 
     public func copyPlainTextToClipboard(_ text: String) {
