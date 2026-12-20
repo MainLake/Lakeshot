@@ -22,6 +22,11 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     public private(set) var isScrollingCaptureActive = false
     /// Metadata of the captures kept in the on-disk history, newest first. Pixels stay on disk.
     public private(set) var recentCaptures: [CaptureHistoryEntry] = []
+    /// Actions whose saved shortcut macOS refused to register (combination already taken).
+    public private(set) var unregisteredHotkeyActions: Set<GlobalHotkeyAction> = []
+    /// Real "Open at Login" state reported by macOS.
+    public private(set) var loginItemState: LoginItemState = .disabled
+    public private(set) var loginItemErrorMessage: String?
 
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
@@ -36,6 +41,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     private let historyStore: CaptureHistoryStoreProtocol?
     @ObservationIgnored private var historyRegisteredIDs: Set<UUID> = []
     @ObservationIgnored private var historyWorkTail: Task<Void, Never>?
+    private let loginItemService: LoginItemServiceProtocol
 
     private let scrollingOverlayController = ScrollingCaptureOverlayController()
     private let selectionController = FreezeFrameSelectionController()
@@ -44,6 +50,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     private let recordingEffectsController = RecordingVisualEffectsController()
     private let postRecordingController: PostRecordingExperienceController?
     private var hotkeyManager: GlobalHotkeyManager?
+    private var isRecordingHotkey = false
 
     private var windowPickerWindow: NSWindow?
     private var annotationWindow: NSWindow?
@@ -61,7 +68,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         settingsRepository: SettingsRepositoryProtocol,
         scrollingCaptureEngine: ScrollingCaptureEngineProtocol? = nil,
         videoPostProcessor: VideoPostProcessingServiceProtocol? = nil,
-        historyStore: CaptureHistoryStoreProtocol? = nil
+        historyStore: CaptureHistoryStoreProtocol? = nil,
+        loginItemService: LoginItemServiceProtocol = MacLoginItemService()
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -71,6 +79,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         self.settingsRepository = settingsRepository
         self.scrollingCaptureEngine = scrollingCaptureEngine
         self.historyStore = historyStore
+        self.loginItemService = loginItemService
         self.settings = settingsRepository.loadSettings()
         self.postRecordingController = videoPostProcessor.map { PostRecordingExperienceController(service: $0) }
         super.init()
@@ -78,8 +87,9 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         let hk = GlobalHotkeyManager { [weak self] action in
             self?.handleGlobalHotkey(action)
         }
-        hk.registerDefaultShortcuts()
+        self.unregisteredHotkeyActions = hk.register(bindings: settings.hotkeys)
         self.hotkeyManager = hk
+        refreshLoginItemState()
 
         applyCaptureHistoryLimits()
 
@@ -105,6 +115,76 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         mutate(&copy)
         settings = copy
         settingsRepository.saveSettings(copy)
+    }
+
+    // MARK: - Global Shortcuts & Login Item
+
+    /// Shortcut currently assigned to `action`, with the key legend of the active keyboard layout.
+    public func shortcutLabel(for action: GlobalHotkeyAction) -> String {
+        KeyboardLayoutKeyNames.displayLabel(for: settings.hotkeys.combination(for: action))
+    }
+
+    /// Validates, registers and persists a new shortcut. Returns nil on success; on failure the previous shortcut stays active.
+    @discardableResult
+    public func setHotkey(_ combination: KeyCombination, for action: GlobalHotkeyAction) -> HotkeyUpdateError? {
+        endHotkeyRecording()
+        guard combination.isValidGlobalShortcut else { return .missingModifier }
+        if let other = settings.hotkeys.action(using: combination, excluding: action) {
+            return .usedByAnotherAction(other)
+        }
+        if GlobalHotkeyManager.isReservedBySystem(combination) {
+            return .reservedBySystem
+        }
+
+        let previous = settings.hotkeys.combination(for: action)
+        guard let hotkeyManager, hotkeyManager.register(combination, for: action) else {
+            if let hotkeyManager, !hotkeyManager.register(previous, for: action) {
+                unregisteredHotkeyActions.insert(action)
+            }
+            return .registrationFailed
+        }
+        unregisteredHotkeyActions.remove(action)
+        updateSettings { $0.hotkeys.set(combination, for: action) }
+        return nil
+    }
+
+    @discardableResult
+    public func resetHotkey(for action: GlobalHotkeyAction) -> HotkeyUpdateError? {
+        setHotkey(action.defaultCombination, for: action)
+    }
+
+    /// Suspends every global shortcut so the recorder can see combinations that are currently assigned.
+    public func beginHotkeyRecording() {
+        isRecordingHotkey = true
+        hotkeyManager?.unregisterAll()
+    }
+
+    public func endHotkeyRecording() {
+        guard isRecordingHotkey else { return }
+        isRecordingHotkey = false
+        unregisteredHotkeyActions = hotkeyManager?.register(bindings: settings.hotkeys) ?? []
+    }
+
+    public func refreshLoginItemState() {
+        loginItemState = loginItemService.currentState()
+        let isOn = loginItemState == .enabled || loginItemState == .requiresApproval
+        if settings.launchAtLogin != isOn {
+            updateSettings { $0.launchAtLogin = isOn }
+        }
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try loginItemService.setEnabled(enabled)
+            loginItemErrorMessage = nil
+        } catch {
+            loginItemErrorMessage = error.localizedDescription
+        }
+        refreshLoginItemState()
+    }
+
+    public func openLoginItemsSystemSettings() {
+        MacLoginItemService.openLoginItemsSystemSettings()
     }
 
     // MARK: - Permissions

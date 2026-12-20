@@ -158,7 +158,7 @@ public struct MenuBarPopoverView: View {
                 title: "Capture Area",
                 subtitle: "Crosshair + pixel magnifier loupe",
                 systemImage: "viewfinder",
-                shortcutHint: GlobalHotkeyAction.captureArea.shortcutLabel,
+                shortcutHint: coordinator.shortcutLabel(for: .captureArea),
                 isProminent: true
             ) {
                 coordinator.startAreaCapture()
@@ -168,7 +168,7 @@ public struct MenuBarPopoverView: View {
                 title: "Capture Window",
                 subtitle: "Visual picker — works even behind full-screen apps",
                 systemImage: "macwindow",
-                shortcutHint: GlobalHotkeyAction.captureWindow.shortcutLabel
+                shortcutHint: coordinator.shortcutLabel(for: .captureWindow)
             ) {
                 coordinator.openWindowCapturePicker(allowMultipleByDefault: false)
             }
@@ -193,7 +193,7 @@ public struct MenuBarPopoverView: View {
                 compactCaptureButton(
                     title: "Fullscreen",
                     icon: "display",
-                    hint: "⌃⇧3"
+                    hint: coordinator.shortcutLabel(for: .captureFullscreen)
                 ) {
                     coordinator.triggerFullscreenCapture()
                 }
@@ -240,7 +240,7 @@ public struct MenuBarPopoverView: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white)
                     Spacer()
-                    Text("⌃⇧R")
+                    Text(coordinator.shortcutLabel(for: .toggleRecording))
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.9))
                 }
@@ -308,7 +308,7 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     recordingStartButton(
                         title: "Full Screen",
-                        subtitle: "⌃⇧R",
+                        subtitle: coordinator.shortcutLabel(for: .toggleRecording),
                         icon: "record.circle.fill",
                         prominent: true
                     ) {

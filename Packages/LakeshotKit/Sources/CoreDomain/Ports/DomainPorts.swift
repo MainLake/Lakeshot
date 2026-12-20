@@ -98,3 +98,9 @@ public protocol VideoPostProcessingServiceProtocol: Sendable {
         onProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL
 }
+
+/// "Open at Login" registration with the operating system.
+public protocol LoginItemServiceProtocol: Sendable {
+    func currentState() -> LoginItemState
+    func setEnabled(_ enabled: Bool) throws
+}

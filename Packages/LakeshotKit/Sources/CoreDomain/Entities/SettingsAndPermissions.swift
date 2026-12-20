@@ -15,6 +15,9 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
     public var captureHistoryEnabled: Bool = true
     public var captureHistoryMaxItems: Int = CaptureHistoryLimits.defaultMaxItems
     public var captureHistoryMaxAgeDays: Int = CaptureHistoryLimits.defaultMaxAgeDays
+    public var hotkeys: HotkeyBindings
+    /// Last "Open at Login" choice; the system's own state (SMAppService) is the source of truth.
+    public var launchAtLogin: Bool
 
     public init(
         defaultImageFormat: ImageExportFormat = .png,
@@ -28,7 +31,9 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         recording: RecordingConfiguration = RecordingConfiguration(),
         captureHistoryEnabled: Bool = true,
         captureHistoryMaxItems: Int = CaptureHistoryLimits.defaultMaxItems,
-        captureHistoryMaxAgeDays: Int = CaptureHistoryLimits.defaultMaxAgeDays
+        captureHistoryMaxAgeDays: Int = CaptureHistoryLimits.defaultMaxAgeDays,
+        hotkeys: HotkeyBindings = HotkeyBindings(),
+        launchAtLogin: Bool = false
     ) {
         self.defaultImageFormat = defaultImageFormat
         self.copyToClipboardAutomatically = copyToClipboardAutomatically
@@ -42,6 +47,8 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         self.captureHistoryEnabled = captureHistoryEnabled
         self.captureHistoryMaxItems = captureHistoryMaxItems
         self.captureHistoryMaxAgeDays = captureHistoryMaxAgeDays
+        self.hotkeys = hotkeys
+        self.launchAtLogin = launchAtLogin
     }
 
     public var captureHistoryLimits: CaptureHistoryLimits {
