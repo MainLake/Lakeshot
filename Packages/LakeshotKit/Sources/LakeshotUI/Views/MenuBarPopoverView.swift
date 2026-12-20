@@ -8,6 +8,10 @@ import SwiftUI
 public struct MenuBarPopoverView: View {
     private let coordinator: LakeshotCoordinator
 
+    /// Info.plist is the single source of truth for the version.
+    private static let appVersion = Bundle.main
+        .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+
     public init(coordinator: LakeshotCoordinator) {
         self.coordinator = coordinator
     }
@@ -79,7 +83,7 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("Lakeshot")
                         .font(.system(size: 14.5, weight: .bold))
-                    Text("v0.2.3-alpha")
+                    Text("v\(Self.appVersion)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(LakeshotTheme.accentPrimary)
                         .padding(.horizontal, 6)
@@ -173,20 +177,16 @@ public struct MenuBarPopoverView: View {
                 coordinator.openWindowCapturePicker(allowMultipleByDefault: false)
             }
 
-            LakeshotActionPill(
-                title: "Capture Multiple Windows",
-                subtitle: "Arrange 2+ windows side-by-side cleanly",
-                systemImage: "rectangle.split.2x1.fill"
-            ) {
-                coordinator.openWindowCapturePicker(allowMultipleByDefault: true)
-            }
+            HStack(spacing: 6) {
+                compactCaptureButton(title: "Multiple Windows", icon: "rectangle.split.2x1.fill", hint: nil) {
+                    coordinator.openWindowCapturePicker(allowMultipleByDefault: true)
+                }
+                .help("Arrange 2 or more windows side by side")
 
-            LakeshotActionPill(
-                title: "Scrolling Capture",
-                subtitle: "Select an area, scroll down, get one long image",
-                systemImage: "arrow.down.to.line.compact"
-            ) {
-                coordinator.startScrollingCapture()
+                compactCaptureButton(title: "Scrolling", icon: "arrow.down.to.line.compact", hint: nil) {
+                    coordinator.startScrollingCapture()
+                }
+                .help("Select an area, scroll down, get one long image")
             }
 
             HStack(spacing: 6) {

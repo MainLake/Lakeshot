@@ -227,7 +227,7 @@ struct CaptureHistoryStoreTests {
         #expect(Int(fitting.width) == 356)
         #expect(fitting.height > baseline.height)
         #expect(fitting.height - baseline.height < 90)
-        #expect(fitting.height > 440 && fitting.height < 720)
+        #expect(fitting.height > 440 && fitting.height < 720, "menu height \(fitting.height), baseline \(baseline.height)")
 
         // Deleting and clearing go through to the store.
         withHistory.deleteRecentCapture(withHistory.recentCaptures[0])
