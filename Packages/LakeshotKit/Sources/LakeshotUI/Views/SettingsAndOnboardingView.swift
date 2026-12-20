@@ -88,28 +88,9 @@ public struct LakeshotSettingsView: View {
                 }
             }
 
-            Section("Global Shortcuts") {
-                HStack {
-                    Text("Capture Area (Freeze-Frame + Pixel Loupe)")
-                    Spacer()
-                    Text("⌃⇧4").font(.system(.body, design: .monospaced))
-                }
-                HStack {
-                    Text("Open Visual Window Capture Studio")
-                    Spacer()
-                    Text("⌃⇧5").font(.system(.body, design: .monospaced))
-                }
-                HStack {
-                    Text("Capture Fullscreen")
-                    Spacer()
-                    Text("⌃⇧3").font(.system(.body, design: .monospaced))
-                }
-                HStack {
-                    Text("Start / Stop Screen Recording")
-                    Spacer()
-                    Text("⌃⇧R").font(.system(.body, design: .monospaced))
-                }
-            }
+            GlobalShortcutsSettingsSection(coordinator: coordinator)
+
+            LaunchAtLoginSettingsSection(coordinator: coordinator)
         }
         .formStyle(.grouped)
     }

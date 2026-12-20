@@ -18,6 +18,11 @@ public final class LakeshotCoordinator {
     public private(set) var isRecordingVideo = false
     public private(set) var recordingElapsedSeconds = 0
     public private(set) var statusBannerMessage: String?
+    /// Actions whose saved shortcut macOS refused to register (combination already taken).
+    public private(set) var unregisteredHotkeyActions: Set<GlobalHotkeyAction> = []
+    /// Real "Open at Login" state reported by macOS.
+    public private(set) var loginItemState: LoginItemState = .disabled
+    public private(set) var loginItemErrorMessage: String?
 
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
@@ -28,12 +33,14 @@ public final class LakeshotCoordinator {
     private let exportService: ClipboardAndExportServiceProtocol
     private let permissionService: PermissionServiceProtocol
     private let settingsRepository: SettingsRepositoryProtocol
+    private let loginItemService: LoginItemServiceProtocol
 
     private let selectionController = FreezeFrameSelectionController()
     private let quickOverlayController = QuickAccessOverlayController()
     private let pinnedManager = PinnedScreenshotManager()
     private let recordingEffectsController = RecordingVisualEffectsController()
     private var hotkeyManager: GlobalHotkeyManager?
+    private var isRecordingHotkey = false
 
     private var windowPickerWindow: NSWindow?
     private var annotationWindow: NSWindow?
@@ -48,7 +55,8 @@ public final class LakeshotCoordinator {
         recordingEngine: ScreenRecordingEngineProtocol,
         exportService: ClipboardAndExportServiceProtocol,
         permissionService: PermissionServiceProtocol,
-        settingsRepository: SettingsRepositoryProtocol
+        settingsRepository: SettingsRepositoryProtocol,
+        loginItemService: LoginItemServiceProtocol = MacLoginItemService()
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -56,13 +64,15 @@ public final class LakeshotCoordinator {
         self.exportService = exportService
         self.permissionService = permissionService
         self.settingsRepository = settingsRepository
+        self.loginItemService = loginItemService
         self.settings = settingsRepository.loadSettings()
 
         let hk = GlobalHotkeyManager { [weak self] action in
             self?.handleGlobalHotkey(action)
         }
-        hk.registerDefaultShortcuts()
+        self.unregisteredHotkeyActions = hk.register(bindings: settings.hotkeys)
         self.hotkeyManager = hk
+        refreshLoginItemState()
 
         Task {
             await refreshSystemContext()
@@ -86,6 +96,76 @@ public final class LakeshotCoordinator {
         mutate(&copy)
         settings = copy
         settingsRepository.saveSettings(copy)
+    }
+
+    // MARK: - Global Shortcuts & Login Item
+
+    /// Shortcut currently assigned to `action`, with the key legend of the active keyboard layout.
+    public func shortcutLabel(for action: GlobalHotkeyAction) -> String {
+        KeyboardLayoutKeyNames.displayLabel(for: settings.hotkeys.combination(for: action))
+    }
+
+    /// Validates, registers and persists a new shortcut. Returns nil on success; on failure the previous shortcut stays active.
+    @discardableResult
+    public func setHotkey(_ combination: KeyCombination, for action: GlobalHotkeyAction) -> HotkeyUpdateError? {
+        endHotkeyRecording()
+        guard combination.isValidGlobalShortcut else { return .missingModifier }
+        if let other = settings.hotkeys.action(using: combination, excluding: action) {
+            return .usedByAnotherAction(other)
+        }
+        if GlobalHotkeyManager.isReservedBySystem(combination) {
+            return .reservedBySystem
+        }
+
+        let previous = settings.hotkeys.combination(for: action)
+        guard let hotkeyManager, hotkeyManager.register(combination, for: action) else {
+            if let hotkeyManager, !hotkeyManager.register(previous, for: action) {
+                unregisteredHotkeyActions.insert(action)
+            }
+            return .registrationFailed
+        }
+        unregisteredHotkeyActions.remove(action)
+        updateSettings { $0.hotkeys.set(combination, for: action) }
+        return nil
+    }
+
+    @discardableResult
+    public func resetHotkey(for action: GlobalHotkeyAction) -> HotkeyUpdateError? {
+        setHotkey(action.defaultCombination, for: action)
+    }
+
+    /// Suspends every global shortcut so the recorder can see combinations that are currently assigned.
+    public func beginHotkeyRecording() {
+        isRecordingHotkey = true
+        hotkeyManager?.unregisterAll()
+    }
+
+    public func endHotkeyRecording() {
+        guard isRecordingHotkey else { return }
+        isRecordingHotkey = false
+        unregisteredHotkeyActions = hotkeyManager?.register(bindings: settings.hotkeys) ?? []
+    }
+
+    public func refreshLoginItemState() {
+        loginItemState = loginItemService.currentState()
+        let isOn = loginItemState == .enabled || loginItemState == .requiresApproval
+        if settings.launchAtLogin != isOn {
+            updateSettings { $0.launchAtLogin = isOn }
+        }
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try loginItemService.setEnabled(enabled)
+            loginItemErrorMessage = nil
+        } catch {
+            loginItemErrorMessage = error.localizedDescription
+        }
+        refreshLoginItemState()
+    }
+
+    public func openLoginItemsSystemSettings() {
+        MacLoginItemService.openLoginItemsSystemSettings()
     }
 
     // MARK: - Permissions

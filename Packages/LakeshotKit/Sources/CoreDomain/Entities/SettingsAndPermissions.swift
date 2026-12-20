@@ -11,6 +11,9 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
     public var saveDirectoryPath: String
     public var playCaptureSound: Bool
     public var recording: RecordingConfiguration
+    public var hotkeys: HotkeyBindings
+    /// Last "Open at Login" choice; the system's own state (SMAppService) is the source of truth.
+    public var launchAtLogin: Bool
 
     public init(
         defaultImageFormat: ImageExportFormat = .png,
@@ -21,7 +24,9 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         includeWindowShadow: Bool = true,
         saveDirectoryPath: String = (NSSearchPathForDirectoriesInDomains(.desktopDirectory, .userDomainMask, true).first ?? NSHomeDirectory()),
         playCaptureSound: Bool = false,
-        recording: RecordingConfiguration = RecordingConfiguration()
+        recording: RecordingConfiguration = RecordingConfiguration(),
+        hotkeys: HotkeyBindings = HotkeyBindings(),
+        launchAtLogin: Bool = false
     ) {
         self.defaultImageFormat = defaultImageFormat
         self.copyToClipboardAutomatically = copyToClipboardAutomatically
@@ -32,6 +37,8 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         self.saveDirectoryPath = saveDirectoryPath
         self.playCaptureSound = playCaptureSound
         self.recording = recording
+        self.hotkeys = hotkeys
+        self.launchAtLogin = launchAtLogin
     }
 }
 
