@@ -79,3 +79,22 @@ public protocol SettingsRepositoryProtocol: Sendable {
     func loadSettings() -> LakeshotSettings
     func saveSettings(_ settings: LakeshotSettings)
 }
+
+/// Post-recording operations on a finished video file: inspection, lossless trimming and GIF export.
+/// Long-running calls honor Swift task cancellation and leave no partial output file behind.
+public protocol VideoPostProcessingServiceProtocol: Sendable {
+    func loadSummary(of videoURL: URL) async throws -> RecordedVideoSummary
+    /// Still frame near `seconds`, fitted inside a `maxPixelSize` square.
+    func generateThumbnail(of videoURL: URL, atSeconds seconds: Double, maxPixelSize: Int) async throws -> CGImage
+    /// Saves `range` as a new file next to the original without re-encoding, keeping every audio track.
+    func trimVideo(at sourceURL: URL, to range: VideoTimeRange) async throws -> URL
+    /// Saves an animated GIF next to the original. `range == nil` exports the whole video.
+    /// Throws `VideoPostProcessingError.gifDurationLimitExceeded` when the range is longer than
+    /// `GIFExportOptions.maximumDurationSeconds`. `onProgress` receives values from 0 to 1.
+    func exportGIF(
+        from sourceURL: URL,
+        range: VideoTimeRange?,
+        options: GIFExportOptions,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL
+}
