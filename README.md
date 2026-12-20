@@ -12,7 +12,7 @@ Lakeshot unifies high-precision instant screenshot capture, vector annotation, f
 
 - **Apple Silicon Native (`arm64` / M1+):** Built exclusively for macOS 14.0+ using unified-memory zero-copy `IOSurface` pipelines, `ScreenCaptureKit`, Metal, and `VideoToolbox`.
 - **Precision Screen Capture:**
-  - Instant freeze-frame **Area Selection** with 120Hz live pixel magnifier and exact dimensions.
+  - Instant freeze-frame **Area Selection** with a live pixel magnifier and exact dimensions.
   - **Single Window** & **Multi-Window** composition with optional macOS shadows and alpha transparency.
   - **Fullscreen & Workspace / Multi-Display** instant capture.
   - Offline **Vision OCR** text extraction and floating **Pinned Screenshots**.
@@ -67,8 +67,8 @@ swift test --package-path Packages/LakeshotKit
 ## Versioning Roadmap
 
 - **`v0.1.0-alpha`** — Modular foundation, Menu Bar experience, Permission Onboarding, Instant Fullscreen / Area (Crosshair + Loupe) / Window capture, Quick Access Floating Overlay, and Settings foundation.
-- **`v0.2.0-alpha` (Current)** — Visual Window Studio Picker (works even for windows occluded behind full-screen apps), Multi-Window Side-by-Side & Separate ISO Recording for Video Editors, Movable Bottom-Right Quick Preview & Movable Pinned Screenshots with bidirectional return navigation, High-Contrast Solid UI, Interactive Annotation Studio (movable layers + Studio Backdrops), Cursor toggle, Animated Click Ripples, and Live Keystroke/Typing HUD.
-- **`v0.5.0-beta`** — Scrolling Capture, GIF export, customizable user hotkey recorder.
+- **`v0.2.0-alpha`** — Visual Window Studio Picker (works even for windows occluded behind full-screen apps), Multi-Window Side-by-Side & Separate ISO Recording for Video Editors, Movable Bottom-Right Quick Preview & Movable Pinned Screenshots with bidirectional return navigation, High-Contrast Solid UI, Interactive Annotation Studio (movable layers + Studio Backdrops), Cursor toggle, Animated Click Ripples, and Live Keystroke/Typing HUD.
+- **`v0.5.0-beta` (Current)** — Scrolling Capture, post-recording Trim & GIF export, customizable shortcuts, Open at Login, recent captures history, Auto-Redact, and recording reliability fixes. See [CHANGELOG](CHANGELOG.md).
 - **`v1.0.0`** — Signed & Apple-Notarized DMG release + Homebrew Cask.
 
 ---

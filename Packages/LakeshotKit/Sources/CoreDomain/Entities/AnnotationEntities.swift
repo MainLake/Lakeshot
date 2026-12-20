@@ -166,14 +166,12 @@ public struct AnnotationItem: Identifiable, Sendable, Equatable {
         )
     }
 
+    /// Moves the item, stopping at the image edges without changing its size.
     public mutating func translate(dx: CGFloat, dy: CGFloat) {
-        startPoint = CGPoint(
-            x: min(1.0, max(0.0, startPoint.x + dx)),
-            y: min(1.0, max(0.0, startPoint.y + dy))
-        )
-        endPoint = CGPoint(
-            x: min(1.0, max(0.0, endPoint.x + dx)),
-            y: min(1.0, max(0.0, endPoint.y + dy))
-        )
+        let box = boundingRect
+        let dx = max(min(0, -box.minX), min(dx, max(0, 1 - box.maxX)))
+        let dy = max(min(0, -box.minY), min(dy, max(0, 1 - box.maxY)))
+        startPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y + dy)
+        endPoint = CGPoint(x: endPoint.x + dx, y: endPoint.y + dy)
     }
 }

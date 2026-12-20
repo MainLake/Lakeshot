@@ -70,6 +70,21 @@ public struct AnnotationRenderer: Sendable {
         }
     }
 
+    /// The moving item alone on a transparent canvas, so a drag only has to offset it.
+    /// Nil for items whose look depends on the pixels beneath them.
+    func dragLayer(baseImage: CGImage, items: [AnnotationItem], moving: AnnotationItem) -> CGImage? {
+        switch moving.tool {
+        case .crop, .blur, .pixelate, .smartErase, .selectMove:
+            return nil
+        default:
+            guard let empty = CGContext(
+                data: nil, width: baseImage.width, height: baseImage.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.makeImage() else { return nil }
+            return render(baseImage: empty, items: items.filter { $0.tool == .crop } + [moving])
+        }
+    }
+
     /// Describes where the source image ends up inside the image `render` produces for the same inputs.
     public func canvasMapping(
         baseWidth: Int,

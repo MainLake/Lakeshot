@@ -400,7 +400,25 @@ struct LakeshotFeatureVerificationTests {
             } else {
                 #expect(background === committed)
             }
+            #expect((renderer.dragLayer(baseImage: image, items: [item], moving: item) != nil) == (tool == .rectangle))
         }
+    }
+
+    @Test("The drag layer matches the visible crop")
+    func dragLayerFollowsCrop() throws {
+        let image = Self.makeSolidImage(width: 1000, height: 800, red: 0.3, green: 0.5, blue: 0.6)
+        let crop = AnnotationItem(tool: .crop, startPoint: CGPoint(x: 0.1, y: 0.1), endPoint: CGPoint(x: 0.6, y: 0.6))
+        let box = AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 0.2, y: 0.2), endPoint: CGPoint(x: 0.4, y: 0.4))
+        let layer = try #require(AnnotationRenderer().dragLayer(baseImage: image, items: [crop, box], moving: box))
+        #expect(layer.width == 500 && layer.height == 400)
+    }
+
+    @Test("Dragging an annotation against an edge keeps its size")
+    func translateKeepsSize() {
+        var item = AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 0.6, y: 0.5), endPoint: CGPoint(x: 0.9, y: 0.7))
+        item.translate(dx: 0.8, dy: -0.9)
+        #expect(abs(item.boundingRect.width - 0.3) < 1e-9 && abs(item.boundingRect.height - 0.2) < 1e-9)
+        #expect(abs(item.boundingRect.maxX - 1) < 1e-9 && abs(item.boundingRect.minY) < 1e-9)
     }
 
     // MARK: - Synthetic Media Helpers

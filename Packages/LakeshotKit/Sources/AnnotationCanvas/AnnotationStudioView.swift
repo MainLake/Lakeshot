@@ -17,6 +17,8 @@ public struct AnnotationStudioView: View {
     @State private var redoStack: [AnnotationItem] = []
     @State private var selectedItemID: UUID?
     @State private var dragBackground: CGImage?
+    @State private var dragLayer: CGImage?
+    @State private var dragOffset: CGSize = .zero
     @GestureState private var gestureActive = false
     @State private var lastDragNormalized: CGPoint?
     @State private var activeDraft: AnnotationItem?
@@ -87,7 +89,7 @@ public struct AnnotationStudioView: View {
                         if let selID = selectedItemID,
                            let selItem = items.first(where: { $0.id == selID }) {
                             if dragBackground != nil {
-                                draftOverlay(draft: selItem, canvasSize: fittedSize)
+                                dragPreview(item: selItem, canvasSize: fittedSize)
                                     .frame(width: fittedSize.width, height: fittedSize.height)
                                     .clipped()
                             }
@@ -387,6 +389,9 @@ public struct AnnotationStudioView: View {
                        let index = items.firstIndex(where: { $0.id == selID }) {
                         guard currentNorm != prev else { return }
                         if dragBackground == nil {
+                            dragLayer = renderer.dragLayer(
+                                baseImage: originalArtifact.image, items: items, moving: items[index]
+                            )
                             dragBackground = renderer.dragBackground(
                                 baseImage: originalArtifact.image, items: items, moving: items[index],
                                 backdrop: backdropStyle, committed: renderedPreview
@@ -394,7 +399,10 @@ public struct AnnotationStudioView: View {
                         }
                         let dx = currentNorm.x - prev.x
                         let dy = currentNorm.y - prev.y
+                        let before = items[index].startPoint
                         items[index].translate(dx: dx, dy: dy)
+                        dragOffset.width += items[index].startPoint.x - before.x
+                        dragOffset.height += items[index].startPoint.y - before.y
                         lastDragNormalized = currentNorm
                     }
                     return
@@ -447,6 +455,8 @@ public struct AnnotationStudioView: View {
         activeDraft = nil
         if dragBackground != nil {
             dragBackground = nil
+            dragLayer = nil
+            dragOffset = .zero
             refreshPreview()
         }
     }
@@ -507,6 +517,25 @@ public struct AnnotationStudioView: View {
             )
         }
         .allowsHitTesting(false)
+    }
+
+    /// Moves the pre-rendered layer of the dragged item; other tools fall back to the outline overlay.
+    @ViewBuilder
+    private func dragPreview(item: AnnotationItem, canvasSize: CGSize) -> some View {
+        if let dragLayer {
+            let mapping = gestureMapping ?? currentMapping
+            let content = CGSize(width: mapping.contentRect.width * canvasSize.width,
+                                 height: mapping.contentRect.height * canvasSize.height)
+            Image(decorative: dragLayer, scale: 1.0)
+                .resizable()
+                .frame(width: content.width, height: content.height)
+                .position(
+                    x: mapping.contentRect.midX * canvasSize.width + dragOffset.width / mapping.sourceRect.width * content.width,
+                    y: mapping.contentRect.midY * canvasSize.height + dragOffset.height / mapping.sourceRect.height * content.height
+                )
+        } else {
+            draftOverlay(draft: item, canvasSize: canvasSize)
+        }
     }
 
     @ViewBuilder

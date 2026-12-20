@@ -12,7 +12,7 @@ Lakeshot unifica en una sola aplicación nativa para macOS la velocidad extrema 
 
 - **100% Nativa para Apple Silicon (`arm64` / M1 en adelante):** Diseñada para macOS 14.0+ aprovechando la memoria unificada (`Zero-Copy IOSurface`), `ScreenCaptureKit`, `Metal` y `VideoToolbox`.
 - **Capturas de Pantalla de Alta Precisión:**
-  - **Captura por Área** con congelamiento instantáneo (*freeze-frame*), mira de precisión con lupa a 120Hz y dimensiones exactas en píxeles.
+  - **Captura por Área** con congelamiento instantáneo (*freeze-frame*), mira de precisión con lupa en vivo y dimensiones exactas en píxeles.
   - **Captura de Ventana Individual y Multi-Ventana** con control de sombras nativas y transparencia.
   - **Pantalla Completa y Espacios de Trabajo / Múltiples Monitores**.
   - **OCR Offline** instantáneo (`Vision`) y **Capturas Flotantes (Pin)** siempre visibles.
