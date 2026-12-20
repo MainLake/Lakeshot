@@ -313,6 +313,7 @@ public final class LakeshotCoordinator {
                     intent: intent,
                     windows: openWindows,
                     defaultOutputMode: self.settings.recording.multiWindowOutputMode,
+                    defaultResolution: self.settings.recording.resolutionPreset,
                     onRefresh: { [weak self] in
                         (try? await self?.captureUseCase.listOpenWindowsWithThumbnails()) ?? []
                     },
@@ -390,11 +391,15 @@ public final class LakeshotCoordinator {
                 }
             }
 
-        case .recordSingleWindow(let windowID):
+        case .recordSingleWindow(let windowID, let resolution):
+            updateSettings { $0.recording.resolutionPreset = resolution }
             beginRecordingSession(target: .singleWindow(windowID))
 
-        case .recordMultipleWindows(let windowIDs, let layout, let outputMode):
-            updateSettings { $0.recording.multiWindowOutputMode = outputMode }
+        case .recordMultipleWindows(let windowIDs, let layout, let outputMode, let resolution):
+            updateSettings {
+                $0.recording.multiWindowOutputMode = outputMode
+                $0.recording.resolutionPreset = resolution
+            }
             beginRecordingSession(
                 target: .multipleWindows(
                     windowIDs: windowIDs,

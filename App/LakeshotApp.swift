@@ -57,7 +57,7 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         newPopover.behavior = .transient
         newPopover.animates = true
         newPopover.delegate = self
-        newPopover.contentSize = NSSize(width: 356, height: 560)
+        newPopover.contentSize = NSSize(width: 356, height: 604)
         newPopover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(coordinator: container.coordinator)
         )

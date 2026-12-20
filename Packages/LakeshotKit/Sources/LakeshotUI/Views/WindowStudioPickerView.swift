@@ -13,11 +13,12 @@ public struct WindowStudioPickerView: View {
     public enum PickerDecision: Sendable {
         case captureSingleWindow(UInt32)
         case captureMultipleWindows(windowIDs: [UInt32], layout: MultiWindowLayoutStyle)
-        case recordSingleWindow(UInt32)
+        case recordSingleWindow(UInt32, resolution: RecordingResolutionPreset)
         case recordMultipleWindows(
             windowIDs: [UInt32],
             layout: MultiWindowLayoutStyle,
-            outputMode: MultiWindowRecordingOutputMode
+            outputMode: MultiWindowRecordingOutputMode,
+            resolution: RecordingResolutionPreset
         )
         case fallbackToOnScreenCrosshair
         case cancel
@@ -35,12 +36,14 @@ public struct WindowStudioPickerView: View {
     @State private var allowMultiSelect: Bool
     @State private var layoutStyle: MultiWindowLayoutStyle = .sideBySide
     @State private var recordingOutputMode: MultiWindowRecordingOutputMode
+    @State private var recordingResolution: RecordingResolutionPreset
     @State private var isRefreshing = false
 
     public init(
         intent: IntentMode,
         windows: [WindowDescriptor],
         defaultOutputMode: MultiWindowRecordingOutputMode = .composedSingleVideo,
+        defaultResolution: RecordingResolutionPreset = .nativeRetina,
         onRefresh: @escaping () async -> [WindowDescriptor],
         onDecide: @escaping (PickerDecision) -> Void
     ) {
@@ -51,6 +54,7 @@ public struct WindowStudioPickerView: View {
         self.onDecide = onDecide
         self._windows = State(initialValue: windows)
         self._recordingOutputMode = State(initialValue: defaultOutputMode)
+        self._recordingResolution = State(initialValue: defaultResolution)
 
         switch intent {
         case .screenshot(let allowMultiple):
@@ -311,6 +315,15 @@ public struct WindowStudioPickerView: View {
 
                 Spacer()
 
+                if case .videoRecording = intent {
+                    Picker("Resolution:", selection: $recordingResolution) {
+                        ForEach(RecordingResolutionPreset.allCases.filter { $0 != .customDimensions }, id: \.self) { res in
+                            Text(res.shortBadge).tag(res)
+                        }
+                    }
+                    .frame(width: 165)
+                }
+
                 Button {
                     confirmAction()
                 } label: {
@@ -396,12 +409,13 @@ public struct WindowStudioPickerView: View {
             }
         case .videoRecording:
             if selectedIDs.count == 1, let single = selectedIDs.first {
-                onDecide(.recordSingleWindow(single))
+                onDecide(.recordSingleWindow(single, resolution: recordingResolution))
             } else {
                 onDecide(.recordMultipleWindows(
                     windowIDs: selectedIDs,
                     layout: layoutStyle == .originalScreenPositions ? .sideBySide : layoutStyle,
-                    outputMode: recordingOutputMode
+                    outputMode: recordingOutputMode,
+                    resolution: recordingResolution
                 ))
             }
         }

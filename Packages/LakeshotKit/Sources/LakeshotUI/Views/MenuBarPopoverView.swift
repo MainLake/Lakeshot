@@ -67,7 +67,7 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("Lakeshot")
                         .font(.system(size: 14.5, weight: .bold))
-                    Text("v0.2.1-alpha")
+                    Text("v0.2.2-alpha")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(LakeshotTheme.accentPrimary)
                         .padding(.horizontal, 6)
@@ -196,8 +196,8 @@ public struct MenuBarPopoverView: View {
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(coordinator.settings.recording.codec == .hevc ? "HEVC" : "H.264") · \(coordinator.settings.recording.framesPerSecond) FPS")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                Text("\(coordinator.settings.recording.resolutionPreset.shortBadge) · \(coordinator.settings.recording.codec == .hevc ? "HEVC" : "H.264") · \(coordinator.settings.recording.framesPerSecond)fps · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 2)
@@ -228,6 +228,7 @@ public struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
             } else {
                 VStack(spacing: 7) {
+                    resolutionAndFrameRateRow
                     appAudioSelectorBox
                     microphoneSelectorBox
                     visualEffectsToggleRow
@@ -264,6 +265,122 @@ public struct MenuBarPopoverView: View {
                 }
             }
         }
+    }
+
+    private var resolutionAndFrameRateRow: some View {
+        HStack(spacing: 6) {
+            Menu {
+                Text("Recording Resolution:")
+                ForEach(RecordingResolutionPreset.allCases, id: \.self) { preset in
+                    Button {
+                        coordinator.updateSettings { $0.recording.resolutionPreset = preset }
+                        if preset == .customDimensions {
+                            coordinator.openSettingsWindow()
+                        }
+                    } label: {
+                        HStack {
+                            Text(preset.displayName)
+                            if coordinator.settings.recording.resolutionPreset == preset {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "aspectratio.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(LakeshotTheme.accentPrimary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Resolution")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(resolutionSummaryLabel)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LakeshotTheme.elevatedControlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Text("Frame Rate:")
+                ForEach(RecordingConfiguration.supportedFrameRates, id: \.self) { fps in
+                    Button("\(fps) FPS\(fps == 120 ? " (ProMotion)" : (fps == 30 ? " (Meetings)" : ""))") {
+                        coordinator.updateSettings { $0.recording.framesPerSecond = fps }
+                    }
+                }
+                Divider()
+                Text("Quality / File Size:")
+                ForEach(RecordingQualityPreset.allCases, id: \.self) { quality in
+                    Button(quality.displayName) {
+                        coordinator.updateSettings { $0.recording.qualityPreset = quality }
+                    }
+                }
+                Divider()
+                Text("Container Format:")
+                ForEach(VideoContainerFormat.allCases, id: \.self) { container in
+                    Button(container.displayName) {
+                        coordinator.updateSettings { $0.recording.containerFormat = container }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "speedometer")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(LakeshotTheme.accentPrimary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("FPS & Format")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text("\(coordinator.settings.recording.framesPerSecond) FPS · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(width: 138)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LakeshotTheme.elevatedControlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var resolutionSummaryLabel: String {
+        let rec = coordinator.settings.recording
+        if rec.resolutionPreset == .customDimensions {
+            return "\(rec.customMaxWidth)×\(rec.customMaxHeight)"
+        }
+        return rec.resolutionPreset.shortBadge
     }
 
     private var appAudioSelectorBox: some View {

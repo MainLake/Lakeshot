@@ -216,6 +216,85 @@ struct LakeshotFeatureVerificationTests {
         #expect(Int(naturalSize.height) == 720)
     }
 
+    @Test("All 8 recording resolution presets compute exact aspect-ratio-preserving even pixel dimensions & MP4 encoding")
+    func recordingResolutionPresetsAndMP4ContainerVerification() async throws {
+        // Simulate a 16:9 Retina 5K screen (2560x1440 points @ 2.0x = 5120x2880 native pixels)
+        let sourcePoints = CGSize(width: 2560, height: 1440)
+        let scale: CGFloat = 2.0
+
+        var config = RecordingConfiguration()
+
+        config.resolutionPreset = .nativeRetina
+        let retina = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(retina.width == 5120 && retina.height == 2880)
+
+        config.resolutionPreset = .uhd4K
+        let uhd = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(uhd.width == 3840 && uhd.height == 2160)
+
+        config.resolutionPreset = .qhd1440p
+        let qhd = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(qhd.width == 2560 && qhd.height == 1440)
+
+        config.resolutionPreset = .fhd1080p
+        let fhd = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(fhd.width == 1920 && fhd.height == 1080)
+
+        config.resolutionPreset = .hd720p
+        let hd = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(hd.width == 1280 && hd.height == 720)
+
+        config.resolutionPreset = .compact540p
+        let compact = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(compact.width == 960 && compact.height == 540)
+
+        config.resolutionPreset = .logical1x
+        let logical = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(logical.width == 2560 && logical.height == 1440)
+
+        config.resolutionPreset = .customDimensions
+        config.customMaxWidth = 1601 // odd input must round safely to even VideoToolbox width!
+        config.customMaxHeight = 901
+        let custom = config.resolveOutputDimensions(sourcePointSize: sourcePoints, scaleFactor: scale)
+        #expect(custom.width % 2 == 0 && custom.height % 2 == 0)
+        #expect(custom.width <= 1602 && custom.height <= 902)
+
+        // Verify hardware MP4 H.264 output at 540p compact resolution
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotMP4Tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mp4URL = tempDir.appendingPathComponent("Compact540p.mp4")
+        let queue = DispatchQueue(label: "com.mainlake.lakeshot.test.mp4")
+        let writer = try RealTimeAssetSampleWriter(
+            outputURL: mp4URL,
+            containerFormat: .mp4,
+            width: 960,
+            height: 540,
+            codec: .h264,
+            fps: 30,
+            targetBitrate: config.targetBitrate(width: 960, height: 540),
+            enableSystemAudio: false,
+            enableMicrophoneAudio: false,
+            queue: queue
+        )
+
+        for idx in 0..<8 {
+            let pts = CMTime(value: CMTimeValue(idx), timescale: 30)
+            let sb = try Self.makeSyntheticScreenSampleBuffer(width: 960, height: 540, pts: pts, red: 30, green: 120, blue: 220)
+            queue.sync {
+                writer.appendScreenSample(sb)
+            }
+        }
+
+        try await writer.finishWriting()
+        let mp4Asset = AVURLAsset(url: mp4URL)
+        let tracks = try await mp4Asset.loadTracks(withMediaType: .video)
+        #expect(tracks.count == 1)
+        let mp4Size = try await tracks[0].load(.naturalSize)
+        #expect(Int(mp4Size.width) == 960 && Int(mp4Size.height) == 540)
+    }
+
     // MARK: - Synthetic Media Helpers
 
     private static func makeImageWithPositionedTexts(

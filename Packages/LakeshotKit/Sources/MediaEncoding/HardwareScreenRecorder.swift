@@ -72,11 +72,13 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         let recordSystemAudio = configuration.systemAudioFilter != .muted
         let recordMic = configuration.captureMicrophone && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
+        let fileExt = configuration.containerFormat.fileExtension
+
         switch target {
         case .fullDisplay:
             let outputURL = outputDirectoryURL
                 .appendingPathComponent("Lakeshot Recording \(timestamp)")
-                .appendingPathExtension("mov")
+                .appendingPathExtension(fileExt)
             try await startSingleStreamSession(
                 scDisplay: scDisplay,
                 cropRect: nil,
@@ -93,7 +95,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         case .area(let cropRect):
             let outputURL = outputDirectoryURL
                 .appendingPathComponent("Lakeshot Area Recording \(timestamp)")
-                .appendingPathExtension("mov")
+                .appendingPathExtension(fileExt)
             try await startSingleStreamSession(
                 scDisplay: scDisplay,
                 cropRect: cropRect,
@@ -114,7 +116,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             let appLabel = sanitizeFilename(targetWindow.owningApplication?.applicationName ?? "Window")
             let outputURL = outputDirectoryURL
                 .appendingPathComponent("Lakeshot \(appLabel) \(timestamp)")
-                .appendingPathExtension("mov")
+                .appendingPathExtension(fileExt)
             try await startSingleStreamSession(
                 scDisplay: scDisplay,
                 cropRect: nil,
@@ -138,7 +140,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             if orderedWindows.count == 1, let onlyWin = orderedWindows.first {
                 let outputURL = outputDirectoryURL
                     .appendingPathComponent("Lakeshot Window \(timestamp)")
-                    .appendingPathExtension("mov")
+                    .appendingPathExtension(fileExt)
                 try await startSingleStreamSession(
                     scDisplay: scDisplay,
                     cropRect: nil,
@@ -216,13 +218,11 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
     ) async throws {
         let ownBundleID = Bundle.main.bundleIdentifier
         let filter: SCContentFilter
-        var pixelWidth: Int
-        var pixelHeight: Int
+        let sourcePointSize: CGSize
 
         if let singleWindow {
             filter = SCContentFilter(desktopIndependentWindow: singleWindow)
-            pixelWidth = Int(singleWindow.frame.width * scaleFactor)
-            pixelHeight = Int(singleWindow.frame.height * scaleFactor)
+            sourcePointSize = singleWindow.frame.size
         } else {
             filter = makeDisplayFilterWithAudioPolicy(
                 scDisplay: scDisplay,
@@ -231,24 +231,27 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                 ownBundleID: ownBundleID
             )
             if let cropRect, cropRect.width >= 32, cropRect.height >= 32 {
-                pixelWidth = Int(cropRect.width * scaleFactor)
-                pixelHeight = Int(cropRect.height * scaleFactor)
+                sourcePointSize = cropRect.size
             } else {
-                pixelWidth = Int(CGFloat(scDisplay.width) * scaleFactor)
-                pixelHeight = Int(CGFloat(scDisplay.height) * scaleFactor)
+                sourcePointSize = CGSize(width: scDisplay.width, height: scDisplay.height)
             }
         }
 
-        pixelWidth = evenDimension(pixelWidth)
-        pixelHeight = evenDimension(pixelHeight)
+        let resolved = configuration.resolveOutputDimensions(
+            sourcePointSize: sourcePointSize,
+            scaleFactor: scaleFactor
+        )
+        let pixelWidth = resolved.width
+        let pixelHeight = resolved.height
 
+        let clampedFPS = max(15, min(120, configuration.framesPerSecond))
         let streamConfig = SCStreamConfiguration()
         streamConfig.width = pixelWidth
         streamConfig.height = pixelHeight
         if let cropRect, singleWindow == nil, cropRect.width >= 32, cropRect.height >= 32 {
             streamConfig.sourceRect = cropRect
         }
-        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(24, configuration.framesPerSecond)))
+        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
         streamConfig.queueDepth = 5
         streamConfig.showsCursor = configuration.includeCursor
         streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
@@ -260,10 +263,12 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         try? FileManager.default.removeItem(at: outputURL)
         let writer = try RealTimeAssetSampleWriter(
             outputURL: outputURL,
+            containerFormat: configuration.containerFormat,
             width: pixelWidth,
             height: pixelHeight,
             codec: configuration.codec,
-            fps: configuration.framesPerSecond,
+            fps: clampedFPS,
+            targetBitrate: configuration.targetBitrate(width: pixelWidth, height: pixelHeight),
             enableSystemAudio: recordSystemAudio,
             enableMicrophoneAudio: recordMic,
             queue: writerQueue
@@ -345,26 +350,32 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         var allWriters: [FinishableAssetWriter] = []
         var audioReceivers: [AudioSampleReceiver] = []
 
+        let fileExt = configuration.containerFormat.fileExtension
+        let clampedFPS = max(15, min(120, configuration.framesPerSecond))
+
         // 1. Optional Composed Studio Side-by-Side / Stacked Hardware Writer
         var studioCompositor: MultiWindowStudioCompositor?
         if produceComposed {
             let composedName = produceSeparateISO
                 ? "00 - Composed Studio Layout"
                 : "Lakeshot Studio Recording \(timestamp)"
-            let composedURL = sessionDirectory.appendingPathComponent(composedName).appendingPathExtension("mov")
+            let composedURL = sessionDirectory.appendingPathComponent(composedName).appendingPathExtension(fileExt)
             try? FileManager.default.removeItem(at: composedURL)
 
-            let canvasW = (layout == .topAndBottom) ? 1920 : 2560
-            let canvasH = (layout == .topAndBottom) ? 1600 : 1440
+            let studioDims = configuration.resolveStudioCanvasDimensions(layout: layout)
+            let canvasW = studioDims.width
+            let canvasH = studioDims.height
 
             let compositor = try MultiWindowStudioCompositor(
                 outputURL: composedURL,
+                containerFormat: configuration.containerFormat,
                 windowCount: windows.count,
                 layout: layout,
                 canvasWidth: canvasW,
                 canvasHeight: canvasH,
                 codec: configuration.codec,
-                fps: configuration.framesPerSecond,
+                fps: clampedFPS,
+                targetBitrate: configuration.targetBitrate(width: canvasW, height: canvasH),
                 enableSystemAudio: recordSystemAudio,
                 enableMicrophoneAudio: recordMic,
                 queue: writerQueue
@@ -380,23 +391,29 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         var launchedStreams: [SCStream] = []
 
         for (index, win) in windows.enumerated() {
-            let winW = evenDimension(Int(win.frame.width * scaleFactor))
-            let winH = evenDimension(Int(win.frame.height * scaleFactor))
+            let resolvedWin = configuration.resolveOutputDimensions(
+                sourcePointSize: win.frame.size,
+                scaleFactor: scaleFactor
+            )
+            let winW = resolvedWin.width
+            let winH = resolvedWin.height
 
             var isoWriter: RealTimeAssetSampleWriter?
             if produceSeparateISO {
                 let appName = sanitizeFilename(win.owningApplication?.applicationName ?? "Window")
                 let isoURL = sessionDirectory
                     .appendingPathComponent(String(format: "%02d - Window %d (%@)", index + 1, index + 1, appName))
-                    .appendingPathExtension("mov")
+                    .appendingPathExtension(fileExt)
                 try? FileManager.default.removeItem(at: isoURL)
 
                 let writer = try RealTimeAssetSampleWriter(
                     outputURL: isoURL,
+                    containerFormat: configuration.containerFormat,
                     width: winW,
                     height: winH,
                     codec: configuration.codec,
-                    fps: configuration.framesPerSecond,
+                    fps: clampedFPS,
+                    targetBitrate: configuration.targetBitrate(width: winW, height: winH),
                     enableSystemAudio: recordSystemAudio,
                     enableMicrophoneAudio: recordMic,
                     queue: writerQueue
@@ -419,7 +436,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             let winConfig = SCStreamConfiguration()
             winConfig.width = winW
             winConfig.height = winH
-            winConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(24, configuration.framesPerSecond)))
+            winConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
             winConfig.queueDepth = 5
             winConfig.showsCursor = configuration.includeCursor
             winConfig.pixelFormat = kCVPixelFormatType_32BGRA
@@ -647,12 +664,14 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
 
     init(
         outputURL: URL,
+        containerFormat: VideoContainerFormat = .mov,
         windowCount: Int,
         layout: MultiWindowLayoutStyle,
         canvasWidth: Int,
         canvasHeight: Int,
         codec: HardwareVideoCodec,
         fps: Int,
+        targetBitrate: Int? = nil,
         enableSystemAudio: Bool,
         enableMicrophoneAudio: Bool,
         queue: DispatchQueue
@@ -661,9 +680,10 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
         self.layout = layout
         self.canvasWidth = canvasWidth
         self.canvasHeight = canvasHeight
-        self.minFrameIntervalSeconds = 1.0 / Double(max(24, fps)) * 0.85
+        self.minFrameIntervalSeconds = 1.0 / Double(max(15, fps)) * 0.85
         self.queue = queue
-        self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
+        let avFileType: AVFileType = (containerFormat == .mp4) ? .mp4 : .mov
+        self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: avFileType)
 
         if let device = MTLCreateSystemDefaultDevice() {
             self.ciContext = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
@@ -675,14 +695,14 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
         self.backdropImage = CIImage(color: CIColor(red: 0.08, green: 0.10, blue: 0.15, alpha: 1.0)).cropped(to: bounds)
 
         let avCodec: AVVideoCodecType = (codec == .hevc) ? .hevc : .h264
-        let targetBitrate = max(6_000_000, Int(Double(canvasWidth * canvasHeight) * 1.8))
+        let bitrate = targetBitrate ?? max(4_000_000, Int(Double(canvasWidth * canvasHeight) * 1.8))
 
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: avCodec,
             AVVideoWidthKey: canvasWidth,
             AVVideoHeightKey: canvasHeight,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: targetBitrate,
+                AVVideoAverageBitRateKey: bitrate,
                 AVVideoExpectedSourceFrameRateKey: fps,
                 AVVideoMaxKeyFrameIntervalKey: fps * 2
             ]
@@ -884,26 +904,29 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
 
     init(
         outputURL: URL,
+        containerFormat: VideoContainerFormat = .mov,
         width: Int,
         height: Int,
         codec: HardwareVideoCodec,
         fps: Int,
+        targetBitrate: Int? = nil,
         enableSystemAudio: Bool,
         enableMicrophoneAudio: Bool,
         queue: DispatchQueue
     ) throws {
         self.queue = queue
-        self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
+        let avFileType: AVFileType = (containerFormat == .mp4) ? .mp4 : .mov
+        self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: avFileType)
 
         let avCodec: AVVideoCodecType = (codec == .hevc) ? .hevc : .h264
-        let targetBitrate = max(4_000_000, Int(Double(width * height) * 1.6))
+        let bitrate = targetBitrate ?? max(2_500_000, Int(Double(width * height) * 1.6))
 
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: avCodec,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: targetBitrate,
+                AVVideoAverageBitRateKey: bitrate,
                 AVVideoExpectedSourceFrameRateKey: fps,
                 AVVideoMaxKeyFrameIntervalKey: fps * 2
             ]

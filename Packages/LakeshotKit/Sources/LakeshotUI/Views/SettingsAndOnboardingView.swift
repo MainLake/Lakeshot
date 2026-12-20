@@ -209,6 +209,75 @@ public struct LakeshotSettingsView: View {
 
     private var proStudioTab: some View {
         Form {
+            Section("Video Resolution & Quality Control") {
+                Picker(
+                    "Recording Resolution",
+                    selection: Binding(
+                        get: { coordinator.settings.recording.resolutionPreset },
+                        set: { val in coordinator.updateSettings { $0.recording.resolutionPreset = val } }
+                    )
+                ) {
+                    ForEach(RecordingResolutionPreset.allCases, id: \.self) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+
+                if coordinator.settings.recording.resolutionPreset == .customDimensions {
+                    HStack(spacing: 12) {
+                        Text("Custom Max Bounds (px):")
+                            .font(.system(size: 12, weight: .medium))
+
+                        TextField(
+                            "Width",
+                            value: Binding(
+                                get: { coordinator.settings.recording.customMaxWidth },
+                                set: { val in coordinator.updateSettings { $0.recording.customMaxWidth = max(320, min(7680, val)) } }
+                            ),
+                            format: .number
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 86)
+
+                        Text("×")
+
+                        TextField(
+                            "Height",
+                            value: Binding(
+                                get: { coordinator.settings.recording.customMaxHeight },
+                                set: { val in coordinator.updateSettings { $0.recording.customMaxHeight = max(240, min(4320, val)) } }
+                            ),
+                            format: .number
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 86)
+                    }
+                }
+
+                Picker(
+                    "Bitrate / Quality Profile",
+                    selection: Binding(
+                        get: { coordinator.settings.recording.qualityPreset },
+                        set: { val in coordinator.updateSettings { $0.recording.qualityPreset = val } }
+                    )
+                ) {
+                    ForEach(RecordingQualityPreset.allCases, id: \.self) { q in
+                        Text(q.displayName).tag(q)
+                    }
+                }
+
+                Picker(
+                    "Video Container File Format",
+                    selection: Binding(
+                        get: { coordinator.settings.recording.containerFormat },
+                        set: { val in coordinator.updateSettings { $0.recording.containerFormat = val } }
+                    )
+                ) {
+                    ForEach(VideoContainerFormat.allCases, id: \.self) { fmt in
+                        Text(fmt.displayName).tag(fmt)
+                    }
+                }
+            }
+
             Section("Apple Silicon VideoToolbox Hardware Encoder") {
                 Picker(
                     "Hardware Video Codec",
@@ -229,8 +298,11 @@ public struct LakeshotSettingsView: View {
                         set: { val in coordinator.updateSettings { $0.recording.framesPerSecond = val } }
                     )
                 ) {
-                    Text("30 FPS (Long Meetings & Maximum Battery)").tag(30)
-                    Text("60 FPS (Smooth UI Demos & Motion)").tag(60)
+                    Text("15 FPS (Static Presentations & Ultra-Long Calls)").tag(15)
+                    Text("24 FPS (Cinematic)").tag(24)
+                    Text("30 FPS (Meetings & Maximum Battery)").tag(30)
+                    Text("60 FPS (Smooth UI Demos & Motion — Default)").tag(60)
+                    Text("120 FPS (ProMotion Display Capture)").tag(120)
                 }
             }
 
