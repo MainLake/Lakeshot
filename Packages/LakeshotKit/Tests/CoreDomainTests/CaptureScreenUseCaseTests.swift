@@ -1,0 +1,129 @@
+import CoreDomain
+import CoreGraphics
+import Foundation
+import Testing
+
+@Suite("CaptureScreenUseCase Domain Tests")
+struct CaptureScreenUseCaseTests {
+    @Test("Cropping frozen Retina display snapshot scales point selection to exact Retina pixel bounds")
+    func cropAreaScalesPointsToRetinaPixels() async throws {
+        let engine = StubCaptureEngine()
+        let exporter = SpyExportService()
+        let repo = InMemorySettingsRepo(settings: LakeshotSettings(copyToClipboardAutomatically: true))
+
+        let useCase = CaptureScreenUseCase(
+            captureEngine: engine,
+            exportService: exporter,
+            settingsRepository: repo
+        )
+
+        let snapshot = try await useCase.prepareFreezeFrame()
+        let cropped = try useCase.cropArea(
+            from: snapshot,
+            selectionRectInPoints: CGRect(x: 10, y: 20, width: 120, height: 80)
+        )
+
+        // Scale factor is 2.0 -> 120x80 points must yield 240x160 pixels
+        #expect(cropped.pixelWidth == 240)
+        #expect(cropped.pixelHeight == 160)
+        #expect(cropped.mode == .area)
+        #expect(exporter.clipboardCopyCount == 1)
+    }
+
+    @Test("Rejects out-of-bounds area selection cleanly with typed domain error")
+    func cropAreaRejectsOutOfBoundsSelection() async throws {
+        let engine = StubCaptureEngine()
+        let exporter = SpyExportService()
+        let repo = InMemorySettingsRepo(settings: LakeshotSettings(copyToClipboardAutomatically: false))
+
+        let useCase = CaptureScreenUseCase(
+            captureEngine: engine,
+            exportService: exporter,
+            settingsRepository: repo
+        )
+
+        let snapshot = try await useCase.prepareFreezeFrame()
+        #expect(throws: LakeshotError.self) {
+            _ = try useCase.cropArea(
+                from: snapshot,
+                selectionRectInPoints: CGRect(x: 9000, y: 9000, width: 50, height: 50)
+            )
+        }
+        #expect(exporter.clipboardCopyCount == 0)
+    }
+}
+
+// MARK: - Pure Swift Test Doubles (Zero Framework Coupling)
+
+private final class StubCaptureEngine: ScreenCaptureEngineProtocol, @unchecked Sendable {
+    func prepareFrozenDisplaySnapshot() async throws -> FrozenDisplaySnapshot {
+        FrozenDisplaySnapshot(
+            displayID: 1,
+            image: Self.makeTestImage(width: 800, height: 600),
+            displayFrame: CGRect(x: 0, y: 0, width: 400, height: 300),
+            scaleFactor: 2.0,
+            visibleWindows: []
+        )
+    }
+
+    func captureActiveDisplay() async throws -> CapturedArtifact {
+        CapturedArtifact(image: Self.makeTestImage(width: 800, height: 600), mode: .activeDisplay)
+    }
+
+    func captureWindow(windowID: UInt32, includeShadow: Bool) async throws -> CapturedArtifact {
+        CapturedArtifact(image: Self.makeTestImage(width: 400, height: 300), mode: .singleWindow)
+    }
+
+    func captureMultipleWindows(windowIDs: [UInt32], includeShadow: Bool) async throws -> CapturedArtifact {
+        CapturedArtifact(image: Self.makeTestImage(width: 600, height: 400), mode: .multiWindow)
+    }
+
+    func listCapturableApplications() async throws -> [CapturableApplication] {
+        []
+    }
+
+    private static func makeTestImage(width: Int, height: Int) -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        return ctx.makeImage()!
+    }
+}
+
+private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchecked Sendable {
+    var clipboardCopyCount = 0
+
+    func copyImageToClipboard(_ artifact: CapturedArtifact) throws {
+        clipboardCopyCount += 1
+    }
+
+    func saveArtifact(_ artifact: CapturedArtifact, format: ImageExportFormat, directoryURL: URL) throws -> URL {
+        directoryURL.appendingPathComponent("test.png")
+    }
+
+    func writeTemporaryDragFile(_ artifact: CapturedArtifact, format: ImageExportFormat) throws -> URL {
+        URL(fileURLWithPath: "/tmp/test.png")
+    }
+
+    func recognizeTextOffline(in image: CGImage) async throws -> String {
+        "Sample OCR"
+    }
+}
+
+private final class InMemorySettingsRepo: SettingsRepositoryProtocol, @unchecked Sendable {
+    var settings: LakeshotSettings
+
+    init(settings: LakeshotSettings) {
+        self.settings = settings
+    }
+
+    func loadSettings() -> LakeshotSettings { settings }
+    func saveSettings(_ settings: LakeshotSettings) { self.settings = settings }
+}

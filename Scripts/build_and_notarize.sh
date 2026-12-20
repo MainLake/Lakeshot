@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Lakeshot Developer ID Release Signing & Apple Notarization Pipeline
+# Usage:
+#   DEVELOPER_ID_APP="Developer ID Application: Your Name (TEAMID)" \
+#   NOTARY_KEYCHAIN_PROFILE="lakeshot-notary" \
+#   ./Scripts/build_and_notarize.sh
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="${ROOT_DIR}/build"
+ARCHIVE_PATH="${BUILD_DIR}/Lakeshot.xcarchive"
+APP_PATH="${BUILD_DIR}/Lakeshot.app"
+DMG_PATH="${BUILD_DIR}/Lakeshot-0.1.0-alpha-arm64.dmg"
+
+rm -rf "${BUILD_DIR}"
+mkdir -p "${BUILD_DIR}"
+
+echo "==> Generating Xcode project via XcodeGen..."
+xcodegen generate --spec "${ROOT_DIR}/project.yml"
+
+echo "==> Archiving Release build for Apple Silicon (arm64)..."
+xcodebuild archive \
+  -project "${ROOT_DIR}/Lakeshot.xcodeproj" \
+  -scheme Lakeshot \
+  -configuration Release \
+  -archivePath "${ARCHIVE_PATH}" \
+  ARCHS=arm64 \
+  ONLY_ACTIVE_ARCH=NO
+
+cp -R "${ARCHIVE_PATH}/Products/Applications/Lakeshot.app" "${APP_PATH}"
+
+if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
+  echo "==> Signing with Developer ID Application & Hardened Runtime..."
+  codesign --force --deep --options runtime \
+    --entitlements "${ROOT_DIR}/App/Lakeshot.entitlements" \
+    --sign "${DEVELOPER_ID_APP}" \
+    "${APP_PATH}"
+
+  codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+fi
+
+echo "==> Packaging Lakeshot DMG..."
+hdiutil create -volname "Lakeshot" -srcfolder "${APP_PATH}" -ov -format UDZO "${DMG_PATH}"
+
+if [[ -n "${DEVELOPER_ID_APP:-}" && -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+  echo "==> Signing DMG & submitting to Apple Notarization service..."
+  codesign --force --sign "${DEVELOPER_ID_APP}" "${DMG_PATH}"
+  xcrun notarytool submit "${DMG_PATH}" \
+    --keychain-profile "${NOTARY_KEYCHAIN_PROFILE}" \
+    --wait
+  xcrun stapler staple "${DMG_PATH}"
+  echo "==> Notarization and ticket stapling complete: ${DMG_PATH}"
+else
+  echo "==> Local unsigned/ad-hoc DMG built at: ${DMG_PATH}"
+  echo "    (Set DEVELOPER_ID_APP and NOTARY_KEYCHAIN_PROFILE to sign and notarize)"
+fi

@@ -1,0 +1,53 @@
+name: Lakeshot
+options:
+  bundleIdPrefix: com.mainlake
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  minimumXcodeGenVersion: "2.38.0"
+
+packages:
+  LakeshotKit:
+    path: Packages/LakeshotKit
+
+settings:
+  base:
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  Lakeshot:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - Lakeshot.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mainlake.lakeshot
+        PRODUCT_NAME: Lakeshot
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Lakeshot.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEAD_CODE_STRIPPING: YES
+    dependencies:
+      - package: LakeshotKit
+        product: CoreDomain
+      - package: LakeshotKit
+        product: LakeshotDesignSystem
+      - package: LakeshotKit
+        product: CaptureEngine
+      - package: LakeshotKit
+        product: MediaEncoding
+      - package: LakeshotKit
+        product: AnnotationCanvas
+      - package: LakeshotKit
+        product: MacSystemBridge
+      - package: LakeshotKit
+        product: LakeshotUI

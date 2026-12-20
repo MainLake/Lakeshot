@@ -1,0 +1,35 @@
+import CaptureEngine
+import CoreDomain
+import Foundation
+import LakeshotUI
+import MacSystemBridge
+import MediaEncoding
+
+/// Explicit Dependency Injection Composition Root (Zero hidden global singletons).
+@MainActor
+final class DependencyContainer {
+    let coordinator: LakeshotCoordinator
+
+    init() {
+        let settingsRepository = UserDefaultsSettingsRepository()
+        let permissionService = MacPermissionService()
+        let exportService = MacClipboardAndExportService()
+        let captureEngine = ScreenCaptureKitEngine()
+        let recordingEngine = HardwareScreenRecorder()
+
+        let captureUseCase = CaptureScreenUseCase(
+            captureEngine: captureEngine,
+            exportService: exportService,
+            settingsRepository: settingsRepository
+        )
+
+        self.coordinator = LakeshotCoordinator(
+            captureUseCase: captureUseCase,
+            captureEngine: captureEngine,
+            recordingEngine: recordingEngine,
+            exportService: exportService,
+            permissionService: permissionService,
+            settingsRepository: settingsRepository
+        )
+    }
+}

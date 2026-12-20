@@ -1,0 +1,383 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		19CFC78E23DB8C459602AA11 /* AnnotationCanvas in Frameworks */ = {isa = PBXBuildFile; productRef = 55D55FC681A5392BCB20F532 /* AnnotationCanvas */; };
+		1EC0BDFCAD2DD81D03FEAB51 /* CoreDomain in Frameworks */ = {isa = PBXBuildFile; productRef = BA78DE37875F3BB0287810E0 /* CoreDomain */; };
+		2E9E780BAB529F50898FFED0 /* CaptureEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 6F156581BBA310FD46D255D7 /* CaptureEngine */; };
+		527EF761EC117D0EC5AACB9F /* LakeshotUI in Frameworks */ = {isa = PBXBuildFile; productRef = 4AAFD94715014909C3592692 /* LakeshotUI */; };
+		5C01B2B22B99E842240EE505 /* MediaEncoding in Frameworks */ = {isa = PBXBuildFile; productRef = 3923EA107026586150B4D33C /* MediaEncoding */; };
+		6833E155D75721B49C90CC20 /* MacSystemBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 76F44A87EC15314B3C37E402 /* MacSystemBridge */; };
+		78424D3452FC66FFD07FF7D9 /* LakeshotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0086188E3538871FB7EA951A /* LakeshotApp.swift */; };
+		B147F2BC7F76C5F63B3E4970 /* LakeshotDesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = 7056D0C7ABA07D33C9CA7222 /* LakeshotDesignSystem */; };
+		E1E1409F9409691CF8C4394C /* DependencyContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0086188E3538871FB7EA951A /* LakeshotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LakeshotApp.swift; sourceTree = "<group>"; };
+		0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyContainer.swift; sourceTree = "<group>"; };
+		32D490AB7E09F62FD1C6AE9E /* LakeshotKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LakeshotKit; path = Packages/LakeshotKit; sourceTree = SOURCE_ROOT; };
+		CEA05D851BD9A6A2D30F9C2C /* Lakeshot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lakeshot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AC6E3737F078CB54A76DA87B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1EC0BDFCAD2DD81D03FEAB51 /* CoreDomain in Frameworks */,
+				B147F2BC7F76C5F63B3E4970 /* LakeshotDesignSystem in Frameworks */,
+				2E9E780BAB529F50898FFED0 /* CaptureEngine in Frameworks */,
+				5C01B2B22B99E842240EE505 /* MediaEncoding in Frameworks */,
+				19CFC78E23DB8C459602AA11 /* AnnotationCanvas in Frameworks */,
+				6833E155D75721B49C90CC20 /* MacSystemBridge in Frameworks */,
+				527EF761EC117D0EC5AACB9F /* LakeshotUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4A790090DF7C0D5441EDB44A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				CEA05D851BD9A6A2D30F9C2C /* Lakeshot.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		65518BEDAE1414F73AECF758 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */,
+				0086188E3538871FB7EA951A /* LakeshotApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		7E5846C2192A48487E00C631 = {
+			isa = PBXGroup;
+			children = (
+				65518BEDAE1414F73AECF758 /* App */,
+				B5527B493BC181C9C6178F97 /* Packages */,
+				4A790090DF7C0D5441EDB44A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B5527B493BC181C9C6178F97 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				32D490AB7E09F62FD1C6AE9E /* LakeshotKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		CFDC8006913228ABBF205007 /* Lakeshot */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7122A58B952E7A26476942FB /* Build configuration list for PBXNativeTarget "Lakeshot" */;
+			buildPhases = (
+				6A71E90F6222131103EE3976 /* Sources */,
+				AC6E3737F078CB54A76DA87B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lakeshot;
+			packageProductDependencies = (
+				BA78DE37875F3BB0287810E0 /* CoreDomain */,
+				7056D0C7ABA07D33C9CA7222 /* LakeshotDesignSystem */,
+				6F156581BBA310FD46D255D7 /* CaptureEngine */,
+				3923EA107026586150B4D33C /* MediaEncoding */,
+				55D55FC681A5392BCB20F532 /* AnnotationCanvas */,
+				76F44A87EC15314B3C37E402 /* MacSystemBridge */,
+				4AAFD94715014909C3592692 /* LakeshotUI */,
+			);
+			productName = Lakeshot;
+			productReference = CEA05D851BD9A6A2D30F9C2C /* Lakeshot.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F121D2AF747AC9464F21A6D9 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					CFDC8006913228ABBF205007 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 0D654BC9BDAA4AF9F7D597B9 /* Build configuration list for PBXProject "Lakeshot" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 7E5846C2192A48487E00C631;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DCAFC84BC7A9B0C552059572 /* XCLocalSwiftPackageReference "Packages/LakeshotKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4A790090DF7C0D5441EDB44A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CFDC8006913228ABBF205007 /* Lakeshot */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6A71E90F6222131103EE3976 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1E1409F9409691CF8C4394C /* DependencyContainer.swift in Sources */,
+				78424D3452FC66FFD07FF7D9 /* LakeshotApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		6931C61932A59A0F8550D2D0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Lakeshot.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mainlake.lakeshot;
+				PRODUCT_NAME = Lakeshot;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		E3940997BFB4F845C23BE3FB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		E9C94851BBF5DCEB5075008D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		FB7E0DC60A74D82734E2916F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Lakeshot.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mainlake.lakeshot;
+				PRODUCT_NAME = Lakeshot;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0D654BC9BDAA4AF9F7D597B9 /* Build configuration list for PBXProject "Lakeshot" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E9C94851BBF5DCEB5075008D /* Debug */,
+				E3940997BFB4F845C23BE3FB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7122A58B952E7A26476942FB /* Build configuration list for PBXNativeTarget "Lakeshot" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB7E0DC60A74D82734E2916F /* Debug */,
+				6931C61932A59A0F8550D2D0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		DCAFC84BC7A9B0C552059572 /* XCLocalSwiftPackageReference "Packages/LakeshotKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LakeshotKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3923EA107026586150B4D33C /* MediaEncoding */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MediaEncoding;
+		};
+		4AAFD94715014909C3592692 /* LakeshotUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LakeshotUI;
+		};
+		55D55FC681A5392BCB20F532 /* AnnotationCanvas */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AnnotationCanvas;
+		};
+		6F156581BBA310FD46D255D7 /* CaptureEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CaptureEngine;
+		};
+		7056D0C7ABA07D33C9CA7222 /* LakeshotDesignSystem */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LakeshotDesignSystem;
+		};
+		76F44A87EC15314B3C37E402 /* MacSystemBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MacSystemBridge;
+		};
+		BA78DE37875F3BB0287810E0 /* CoreDomain */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CoreDomain;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F121D2AF747AC9464F21A6D9 /* Project object */;
+}
