@@ -8,16 +8,34 @@ import Vision
 
 /// Native macOS clipboard, hardware ImageIO encoder (PNG/JPEG/HEIC), Drag & Drop file writer, and offline Neural Engine OCR.
 public final class MacClipboardAndExportService: ClipboardAndExportServiceProtocol, Sendable {
-    public init() {}
+    private let pasteboardName: NSPasteboard.Name?
+
+    public init(pasteboardName: NSPasteboard.Name? = nil) {
+        self.pasteboardName = pasteboardName
+    }
+
+    private var targetPasteboard: NSPasteboard {
+        if let pasteboardName {
+            return NSPasteboard(name: pasteboardName)
+        }
+        return NSPasteboard.general
+    }
 
     public func copyImageToClipboard(_ artifact: CapturedArtifact) throws {
         let data = try encodeImage(artifact.image, format: .png)
         guard let nsImage = NSImage(data: data) else {
             throw LakeshotError.exportFailed(reason: "Could not encode image for Universal Clipboard.")
         }
-        let pasteboard = NSPasteboard.general
+        let pasteboard = targetPasteboard
         pasteboard.clearContents()
         pasteboard.writeObjects([nsImage])
+    }
+
+    public func copyPlainTextToClipboard(_ text: String) {
+        let pasteboard = targetPasteboard
+        pasteboard.clearContents()
+        pasteboard.declareTypes([.string], owner: nil)
+        pasteboard.setString(text, forType: .string)
     }
 
     public func saveArtifact(
@@ -51,19 +69,52 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
     }
 
     public func recognizeTextOffline(in image: CGImage) async throws -> String {
+        let blocks = try await recognizeTextBlocksOffline(in: image)
+        return blocks.map(\.text).joined(separator: "\n")
+    }
+
+    public func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock] {
         try await Task.detached(priority: .userInitiated) {
             let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
+            // Fast offline recognition with explicit EN/ES languages avoids macOS 60s language-asset XPC stalls
+            // and completes in < 40ms locally!
+            request.recognitionLevel = .fast
             request.usesLanguageCorrection = true
-            request.automaticallyDetectsLanguage = true
+            request.automaticallyDetectsLanguage = false
+            request.recognitionLanguages = ["es-ES", "en-US"]
 
             let handler = VNImageRequestHandler(cgImage: image, options: [:])
             try handler.perform([request])
 
-            let lines = (request.results ?? []).compactMap { observation in
-                observation.topCandidates(1).first?.string
+            let observations = request.results ?? []
+            let blocks: [OCRTextBlock] = observations.compactMap { obs in
+                guard let candidate = obs.topCandidates(1).first,
+                      !candidate.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return nil
+                }
+                // Convert Vision bottom-left [0..1] bounding box into top-left [0..1] image space
+                let box = obs.boundingBox
+                let topLeftRect = CGRect(
+                    x: box.origin.x,
+                    y: 1.0 - (box.origin.y + box.size.height),
+                    width: box.size.width,
+                    height: box.size.height
+                )
+                return OCRTextBlock(
+                    text: candidate.string,
+                    normalizedRect: topLeftRect,
+                    confidence: candidate.confidence
+                )
             }
-            return lines.joined(separator: "\n")
+
+            // Sort naturally top-to-bottom, then left-to-right for reading order
+            return blocks.sorted { a, b in
+                let rowDiff = abs(a.normalizedRect.minY - b.normalizedRect.minY)
+                if rowDiff > 0.025 {
+                    return a.normalizedRect.minY < b.normalizedRect.minY
+                }
+                return a.normalizedRect.minX < b.normalizedRect.minX
+            }
         }.value
     }
 

@@ -67,7 +67,7 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("Lakeshot")
                         .font(.system(size: 14.5, weight: .bold))
-                    Text("v0.2-alpha")
+                    Text("v0.2.1-alpha")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(LakeshotTheme.accentPrimary)
                         .padding(.horizontal, 6)

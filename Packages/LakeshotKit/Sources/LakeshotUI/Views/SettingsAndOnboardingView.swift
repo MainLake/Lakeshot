@@ -154,6 +154,18 @@ public struct LakeshotSettingsView: View {
                         .controlSize(.small)
                     }
                 }
+
+                Picker(
+                    "Default Keystroke HUD Position (Also Draggable Live)",
+                    selection: Binding(
+                        get: { coordinator.settings.recording.keystrokeHUDPosition },
+                        set: { val in coordinator.updateSettings { $0.recording.keystrokeHUDPosition = val } }
+                    )
+                ) {
+                    ForEach(KeystrokeHUDPosition.allCases, id: \.self) { pos in
+                        Text(pos.displayName).tag(pos)
+                    }
+                }
             }
 
             Section("Multi-Window Recording Mode (2+ Windows)") {

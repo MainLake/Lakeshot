@@ -59,9 +59,11 @@ public protocol ScreenRecordingEngineProtocol: Sendable {
 
 public protocol ClipboardAndExportServiceProtocol: Sendable {
     func copyImageToClipboard(_ artifact: CapturedArtifact) throws
+    func copyPlainTextToClipboard(_ text: String)
     func saveArtifact(_ artifact: CapturedArtifact, format: ImageExportFormat, directoryURL: URL) throws -> URL
     func writeTemporaryDragFile(_ artifact: CapturedArtifact, format: ImageExportFormat) throws -> URL
     func recognizeTextOffline(in image: CGImage) async throws -> String
+    func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock]
 }
 
 public protocol PermissionServiceProtocol: Sendable {

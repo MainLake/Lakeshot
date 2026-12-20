@@ -25,14 +25,18 @@ public final class RecordingVisualEffectsController {
 
     public init() {}
 
-    public func startEffects(enableClickRipples: Bool, enableKeystrokeHUD: Bool) {
+    public func startEffects(
+        enableClickRipples: Bool,
+        enableKeystrokeHUD: Bool,
+        keystrokePosition: KeystrokeHUDPosition = .bottomCenter
+    ) {
         stopEffects()
 
         if enableClickRipples {
             setupClickRippleOverlay()
         }
         if enableKeystrokeHUD {
-            setupKeystrokeHUDOverlay()
+            setupKeystrokeHUDOverlay(position: keystrokePosition)
         }
     }
 
@@ -114,14 +118,20 @@ public final class RecordingVisualEffectsController {
 
     // MARK: - Live Keystroke & Typing Caster HUD
 
-    private func setupKeystrokeHUDOverlay() {
+    private func setupKeystrokeHUDOverlay(position: KeystrokeHUDPosition) {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         let hudSize = CGSize(width: 480, height: 64)
-        let origin = CGPoint(
-            x: visible.midX - hudSize.width / 2,
-            y: visible.minY + 42
-        )
+        let origin: CGPoint = switch position {
+        case .bottomCenter:
+            CGPoint(x: visible.midX - hudSize.width / 2, y: visible.minY + 42)
+        case .bottomLeft:
+            CGPoint(x: visible.minX + 28, y: visible.minY + 42)
+        case .bottomRight:
+            CGPoint(x: visible.maxX - hudSize.width - 28, y: visible.minY + 42)
+        case .topCenter:
+            CGPoint(x: visible.midX - hudSize.width / 2, y: visible.maxY - hudSize.height - 32)
+        }
 
         keystrokeModel = KeystrokeHUDViewModel()
 
@@ -136,7 +146,9 @@ public final class RecordingVisualEffectsController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.ignoresMouseEvents = true
+        // Allow user to drag and reposition the Keystroke HUD banner anywhere on screen at any time!
+        panel.ignoresMouseEvents = false
+        panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: KeystrokeHUDPillView(model: keystrokeModel))
         panel.alphaValue = 0
@@ -311,27 +323,31 @@ private struct KeystrokeHUDPillView: View {
     let model: KeystrokeHUDViewModel
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "keyboard.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LakeshotTheme.accentSecondary)
+        ZStack {
+            HStack(spacing: 10) {
+                Image(systemName: "keyboard.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(LakeshotTheme.accentSecondary)
 
-            Text(model.displayLine)
-                .font(.system(size: 18, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white)
-                .lineLimit(1)
+                Text(model.displayLine)
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 11)
+            .background(
+                Capsule()
+                    .fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.95))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.26), lineWidth: 1.2)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+
+            WindowDragHandleView()
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 11)
-        .background(
-            Capsule()
-                .fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.94))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.2)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

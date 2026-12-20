@@ -49,6 +49,23 @@ public enum MultiWindowRecordingOutputMode: String, Sendable, CaseIterable, Coda
     }
 }
 
+/// Screen position for the live Keystroke & Typing HUD banner during video recording.
+public enum KeystrokeHUDPosition: String, Sendable, CaseIterable, Codable {
+    case bottomCenter
+    case bottomLeft
+    case bottomRight
+    case topCenter
+
+    public var displayName: String {
+        switch self {
+        case .bottomCenter: return "Bottom Center"
+        case .bottomLeft: return "Bottom Left"
+        case .bottomRight: return "Bottom Right"
+        case .topCenter: return "Top Center"
+        }
+    }
+}
+
 /// Hardware video codec powered by Apple Silicon VideoToolbox Media Engines.
 public enum HardwareVideoCodec: String, Sendable, CaseIterable, Codable {
     case hevc
@@ -111,6 +128,7 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
     public var includeCursor: Bool
     public var animateMouseClicks: Bool
     public var showKeystrokeHUD: Bool
+    public var keystrokeHUDPosition: KeystrokeHUDPosition
     public var multiWindowOutputMode: MultiWindowRecordingOutputMode
 
     public init(
@@ -123,6 +141,7 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
         includeCursor: Bool = true,
         animateMouseClicks: Bool = true,
         showKeystrokeHUD: Bool = false,
+        keystrokeHUDPosition: KeystrokeHUDPosition = .bottomCenter,
         multiWindowOutputMode: MultiWindowRecordingOutputMode = .composedSingleVideo
     ) {
         self.codec = codec
@@ -134,6 +153,7 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
         self.includeCursor = includeCursor
         self.animateMouseClicks = animateMouseClicks
         self.showKeystrokeHUD = showKeystrokeHUD
+        self.keystrokeHUDPosition = keystrokeHUDPosition
         self.multiWindowOutputMode = multiWindowOutputMode
     }
 }

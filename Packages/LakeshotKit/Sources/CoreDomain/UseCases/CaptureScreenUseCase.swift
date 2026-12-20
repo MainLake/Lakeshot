@@ -32,7 +32,12 @@ public struct CaptureScreenUseCase: Sendable {
     }
 
     /// Crops directly from the already-frozen GPU/CGImage texture in < 1ms without re-querying ScreenCaptureKit.
-    public func cropArea(from snapshot: FrozenDisplaySnapshot, selectionRectInPoints: CGRect) throws -> CapturedArtifact {
+    /// Pass `copyToClipboard = false` when cropping specifically for OCR so the image never overwrites extracted text!
+    public func cropArea(
+        from snapshot: FrozenDisplaySnapshot,
+        selectionRectInPoints: CGRect,
+        copyToClipboard: Bool = true
+    ) throws -> CapturedArtifact {
         let scale = snapshot.scaleFactor
         let pixelRect = CGRect(
             x: (selectionRectInPoints.origin.x * scale).rounded(.down),
@@ -54,7 +59,9 @@ public struct CaptureScreenUseCase: Sendable {
             mode: .area,
             scaleFactor: snapshot.scaleFactor
         )
-        applyPostCaptureDefaults(to: artifact)
+        if copyToClipboard {
+            applyPostCaptureDefaults(to: artifact)
+        }
         return artifact
     }
 

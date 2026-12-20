@@ -145,6 +145,8 @@ private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchec
         clipboardCopyCount += 1
     }
 
+    func copyPlainTextToClipboard(_ text: String) {}
+
     func saveArtifact(_ artifact: CapturedArtifact, format: ImageExportFormat, directoryURL: URL) throws -> URL {
         directoryURL.appendingPathComponent("test.png")
     }
@@ -155,6 +157,10 @@ private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchec
 
     func recognizeTextOffline(in image: CGImage) async throws -> String {
         "Sample OCR"
+    }
+
+    func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock] {
+        [OCRTextBlock(text: "Sample OCR", normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1))]
     }
 }
 

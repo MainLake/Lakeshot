@@ -15,8 +15,8 @@ struct LakeshotMain {
 }
 
 /// Lightweight AppKit Menu Bar agent.
-/// Keeps zero SwiftUI view trees alive while idle in the menu bar; instantiates popover content on demand
-/// and tears it down upon close to stay under 25 MB idle RAM.
+/// Keeps zero SwiftUI view trees alive while idle in the menu bar; locks NSStatusItem width and uses
+/// tabular monospaced digits during recording so the menu bar counter never shifts or jitters.
 @MainActor
 final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var container: DependencyContainer!
@@ -33,7 +33,7 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupStatusBarItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: RecordingBadgeFormatter.idleStatusItemLength)
         if let button = item.button {
             let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
             image?.isTemplate = true
@@ -67,7 +67,6 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     func popoverDidClose(_ notification: Notification) {
-        // Release SwiftUI hosting tree immediately upon popover close
         popover?.contentViewController = nil
         popover = nil
     }
@@ -85,18 +84,27 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func updateStatusButton(isRecording: Bool, elapsed: Int) {
-        guard let button = statusItem?.button else { return }
+        guard let item = statusItem, let button = item.button else { return }
+
+        let targetLength = RecordingBadgeFormatter.statusItemLength(
+            forElapsedSeconds: elapsed,
+            isRecording: isRecording
+        )
+        if item.length != targetLength {
+            item.length = targetLength
+        }
+
         if isRecording {
-            let mins = elapsed / 60
-            let secs = elapsed % 60
             let image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")
             let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
             button.image = image?.withSymbolConfiguration(config)
-            button.title = String(format: " %02d:%02d", mins, secs)
+            button.imagePosition = .imageLeading
+            button.attributedTitle = RecordingBadgeFormatter.attributedTimerTitle(elapsedSeconds: elapsed)
         } else {
             let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
             image?.isTemplate = true
             button.image = image
+            button.imagePosition = .imageOnly
             button.title = ""
         }
     }

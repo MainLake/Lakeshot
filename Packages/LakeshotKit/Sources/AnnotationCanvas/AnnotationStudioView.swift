@@ -15,6 +15,7 @@ public struct AnnotationStudioView: View {
     @State private var items: [AnnotationItem] = []
     @State private var redoStack: [AnnotationItem] = []
     @State private var selectedItemID: UUID?
+    @State private var isDraggingExistingItem = false
     @State private var lastDragNormalized: CGPoint?
     @State private var activeDraft: AnnotationItem?
     @State private var nextStepNumber: Int = 1
@@ -239,7 +240,14 @@ public struct AnnotationStudioView: View {
                         .foregroundStyle(.secondary)
                     TextField("Enter text...", text: $customTextInput)
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 170)
+                        .frame(width: 190)
+                        .onChange(of: customTextInput) { _, newValue in
+                            if let selID = selectedItemID,
+                               let idx = items.firstIndex(where: { $0.id == selID && $0.tool == .text }) {
+                                items[idx].textPayload = newValue.isEmpty ? "Note" : newValue
+                                refreshPreview()
+                            }
+                        }
                 }
             } else if selectedTool == .selectMove, let selID = selectedItemID {
                 Divider().frame(height: 20)
@@ -327,11 +335,23 @@ public struct AnnotationStudioView: View {
                 let startNorm = normalize(point: value.startLocation, in: canvasSize)
                 let currentNorm = normalize(point: value.location, in: canvasSize)
 
-                if selectedTool == .selectMove {
-                    if lastDragNormalized == nil {
-                        selectedItemID = hitTestAnnotation(at: startNorm)
+                // Direct Drag-to-Move on any existing Text / Emoji / Step badge (or any item in Move mode)!
+                if lastDragNormalized == nil && activeDraft == nil {
+                    if selectedTool == .selectMove, let hitID = hitTestAnnotation(at: startNorm) {
+                        selectedItemID = hitID
+                        isDraggingExistingItem = true
                         lastDragNormalized = startNorm
+                        syncTextInspectorIfNeeded(for: hitID)
+                    } else if (selectedTool == .text || selectedTool == .emoji || selectedTool == .stepCounter),
+                              let hitID = hitTestPointItem(at: startNorm) {
+                        selectedItemID = hitID
+                        isDraggingExistingItem = true
+                        lastDragNormalized = startNorm
+                        syncTextInspectorIfNeeded(for: hitID)
                     }
+                }
+
+                if isDraggingExistingItem {
                     if let selID = selectedItemID,
                        let prev = lastDragNormalized,
                        let index = items.firstIndex(where: { $0.id == selID }) {
@@ -341,6 +361,11 @@ public struct AnnotationStudioView: View {
                         lastDragNormalized = currentNorm
                         refreshPreview()
                     }
+                    return
+                }
+
+                if selectedTool == .selectMove {
+                    selectedItemID = nil
                     return
                 }
 
@@ -365,7 +390,8 @@ public struct AnnotationStudioView: View {
                 }
             }
             .onEnded { _ in
-                if selectedTool == .selectMove {
+                if isDraggingExistingItem || selectedTool == .selectMove {
+                    isDraggingExistingItem = false
                     lastDragNormalized = nil
                     return
                 }
@@ -380,6 +406,23 @@ public struct AnnotationStudioView: View {
                 }
                 refreshPreview()
             }
+    }
+
+    private func hitTestPointItem(at normPoint: CGPoint) -> UUID? {
+        for item in items.reversed() where item.tool == .text || item.tool == .emoji || item.tool == .stepCounter {
+            let expanded = item.boundingRect.insetBy(dx: -0.035, dy: -0.035)
+            if expanded.contains(normPoint) {
+                return item.id
+            }
+        }
+        return nil
+    }
+
+    private func syncTextInspectorIfNeeded(for id: UUID) {
+        if let item = items.first(where: { $0.id == id && $0.tool == .text }),
+           let payload = item.textPayload {
+            customTextInput = payload
+        }
     }
 
     private func hitTestAnnotation(at normPoint: CGPoint) -> UUID? {

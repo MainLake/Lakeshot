@@ -37,6 +37,7 @@ public final class LakeshotCoordinator {
 
     private var windowPickerWindow: NSWindow?
     private var annotationWindow: NSWindow?
+    private var ocrWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var recordingTimerTask: Task<Void, Never>?
@@ -168,9 +169,14 @@ public final class LakeshotCoordinator {
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                 self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
                     guard let self else { return }
+                    // IMPORTANT: copyToClipboard = false so the screenshot image NEVER overwrites extracted plain text!
                     if case .area(let rect) = result,
-                       let artifact = try? self.captureUseCase.cropArea(from: snapshot, selectionRectInPoints: rect) {
-                        self.runOfflineOCR(on: artifact)
+                       let artifact = try? self.captureUseCase.cropArea(
+                           from: snapshot,
+                           selectionRectInPoints: rect,
+                           copyToClipboard: false
+                       ) {
+                        self.openInteractiveOCRStudio(for: artifact)
                     }
                 }
             } catch LakeshotError.screenPermissionDenied {
@@ -246,7 +252,8 @@ public final class LakeshotCoordinator {
 
                 recordingEffectsController.startEffects(
                     enableClickRipples: settings.recording.animateMouseClicks,
-                    enableKeystrokeHUD: settings.recording.showKeystrokeHUD
+                    enableKeystrokeHUD: settings.recording.showKeystrokeHUD,
+                    keystrokePosition: settings.recording.keystrokeHUDPosition
                 )
 
                 let folderURL = URL(fileURLWithPath: settings.saveDirectoryPath, isDirectory: true)
@@ -578,7 +585,8 @@ public final class LakeshotCoordinator {
             case .pin:
                 self.pinArtifactWithFullActions(artifact)
             case .ocr:
-                self.runOfflineOCR(on: artifact)
+                self.quickOverlayController.dismiss()
+                self.openInteractiveOCRStudio(for: artifact)
             case .airDrop:
                 if let url = tempDragURL ?? (try? self.exportService.writeTemporaryDragFile(artifact, format: self.settings.defaultImageFormat)) {
                     MacSharingBridge.shareViaAirDrop(fileURL: url)
@@ -599,16 +607,58 @@ public final class LakeshotCoordinator {
         }
     }
 
-    private func runOfflineOCR(on artifact: CapturedArtifact) {
-        Task {
-            if let text = try? await exportService.recognizeTextOffline(in: artifact.image),
-               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                MacSharingBridge.copyTextToClipboard(text)
-                presentTransientStatus("Copied \(text.count) OCR characters to clipboard")
+    public func openInteractiveOCRStudio(for artifact: CapturedArtifact) {
+        closeOCRWindow()
+        Task { [weak self] in
+            guard let self else { return }
+            let blocks = (try? await self.exportService.recognizeTextBlocksOffline(in: artifact.image)) ?? []
+            let fullPlainText = blocks.map(\.text).joined(separator: "\n")
+
+            if !fullPlainText.isEmpty {
+                self.exportService.copyPlainTextToClipboard(fullPlainText)
+                self.presentTransientStatus("Copied \(fullPlainText.count) OCR text characters to clipboard")
             } else {
-                presentTransientStatus("No readable text found in selection")
+                self.presentTransientStatus("No readable text found in selected region")
             }
+
+            let studioView = OCRStudioInspectorView(artifact: artifact, blocks: blocks) { [weak self] action in
+                guard let self else { return }
+                switch action {
+                case .copyText(let chosenText, let closeWindow):
+                    self.exportService.copyPlainTextToClipboard(chosenText)
+                    self.presentTransientStatus("Copied \(chosenText.count) plain-text characters")
+                    if closeWindow {
+                        self.closeOCRWindow()
+                    }
+                case .backToImagePreview:
+                    self.closeOCRWindow()
+                    self.presentPostCaptureExperience(for: artifact)
+                case .close:
+                    self.closeOCRWindow()
+                }
+            }
+
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 920, height: 590),
+                styleMask: [.titled, .closable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Lakeshot Interactive OCR Text Capture"
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.contentView = NSHostingView(rootView: studioView)
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            self.ocrWindow = window
         }
+    }
+
+    public func closeOCRWindow() {
+        ocrWindow?.contentView = nil
+        ocrWindow?.orderOut(nil)
+        ocrWindow?.close()
+        ocrWindow = nil
     }
 
     private func startRecordingTimer() {

@@ -122,6 +122,26 @@ public struct CapturedArtifact: Identifiable, Sendable {
     }
 }
 
+/// Represents a detected text region inside an image with top-left normalized [0...1] coordinates.
+public struct OCRTextBlock: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let text: String
+    public let normalizedRect: CGRect
+    public let confidence: Float
+
+    public init(
+        id: UUID = UUID(),
+        text: String,
+        normalizedRect: CGRect,
+        confidence: Float = 1.0
+    ) {
+        self.id = id
+        self.text = text
+        self.normalizedRect = normalizedRect
+        self.confidence = confidence
+    }
+}
+
 /// Supported still image output formats.
 public enum ImageExportFormat: String, Sendable, CaseIterable, Codable {
     case png

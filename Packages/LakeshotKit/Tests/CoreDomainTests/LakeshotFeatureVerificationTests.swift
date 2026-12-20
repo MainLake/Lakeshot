@@ -1,0 +1,359 @@
+import AnnotationCanvas
+import AppKit
+import AVFoundation
+import CoreDomain
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import ImageIO
+@testable import LakeshotUI
+import MacSystemBridge
+@testable import MediaEncoding
+import Testing
+
+@Suite("Lakeshot Feature Verification & Regression Tests")
+struct LakeshotFeatureVerificationTests {
+    @Test("Vision Offline OCR extracts accurate positional blocks AND copies plain text (never image) to clipboard")
+    func visionOCRPositionalExtractionAndClipboardIsolation() async throws {
+        let uniquePB = NSPasteboard.Name("com.mainlake.lakeshot.test.ocr.\(UUID().uuidString)")
+        let service = MacClipboardAndExportService(pasteboardName: uniquePB)
+        let pb = NSPasteboard(name: uniquePB)
+        defer { pb.releaseGlobally() }
+
+        let testImage = Self.makeImageWithPositionedTexts(
+            width: 1200,
+            height: 800,
+            entries: [
+                ("LAKESHOT HEADER", CGPoint(x: 90, y: 660)),
+                ("AUDIO INTERNO MAC", CGPoint(x: 340, y: 390)),
+                ("BOTTOM FOOTER 2026", CGPoint(x: 620, y: 120))
+            ]
+        )
+
+        // First put an image on the pasteboard to simulate previous screenshot state
+        let dummyArtifact = CapturedArtifact(image: testImage, mode: .area)
+        try service.copyImageToClipboard(dummyArtifact)
+        #expect(NSImage(pasteboard: pb) != nil)
+
+        // Now run positional OCR & copy plain text
+        let blocks = try await service.recognizeTextBlocksOffline(in: testImage)
+        #expect(blocks.count >= 3)
+
+        let combined = blocks.map(\.text).joined(separator: "\n")
+        #expect(combined.uppercased().contains("LAKESHOT"))
+        #expect(combined.uppercased().contains("AUDIO INTERNO"))
+        #expect(combined.uppercased().contains("2026"))
+
+        // Verify top-to-bottom spatial ordering in normalized top-left coordinates
+        #expect(blocks.first!.normalizedRect.minY < blocks.last!.normalizedRect.minY)
+
+        // Verify pasteboard now holds ONLY plain text and ZERO image data!
+        service.copyPlainTextToClipboard(combined)
+        let clipboardString = pb.string(forType: .string)
+        #expect(clipboardString == combined)
+        #expect(pb.types?.contains(.string) == true)
+        #expect(NSImage(pasteboard: pb) == nil)
+    }
+
+    @Test("OCR cropArea(copyToClipboard: false) never overwrites clipboard with screenshot image")
+    func ocrCropDoesNotCopyImageToClipboard() async throws {
+        let uniquePB = NSPasteboard.Name("com.mainlake.lakeshot.test.ocrcrop.\(UUID().uuidString)")
+        let service = MacClipboardAndExportService(pasteboardName: uniquePB)
+        let pb = NSPasteboard(name: uniquePB)
+        defer { pb.releaseGlobally() }
+
+        service.copyPlainTextToClipboard("EXISTING TEXT")
+
+        let dummyImage = Self.makeSolidImage(width: 600, height: 400, red: 0.2, green: 0.4, blue: 0.8)
+        let snapshot = FrozenDisplaySnapshot(
+            displayID: 1,
+            image: dummyImage,
+            displayFrame: CGRect(x: 0, y: 0, width: 300, height: 200),
+            scaleFactor: 2.0,
+            visibleWindows: []
+        )
+
+        let useCase = CaptureScreenUseCase(
+            captureEngine: DummyEngine(image: dummyImage),
+            exportService: service,
+            settingsRepository: StaticSettingsRepo(LakeshotSettings(copyToClipboardAutomatically: true))
+        )
+
+        _ = try useCase.cropArea(
+            from: snapshot,
+            selectionRectInPoints: CGRect(x: 10, y: 10, width: 100, height: 80),
+            copyToClipboard: false
+        )
+
+        // Clipboard must still contain plain text and NOT an image!
+        #expect(pb.string(forType: .string) == "EXISTING TEXT")
+        #expect(pb.types?.contains(.string) == true)
+        #expect(NSImage(pasteboard: pb) == nil)
+    }
+
+    @Test("Menu Bar recording counter maintains 0.0pt width jitter across all 3,600 seconds (00:00 to 59:59)")
+    func menuBarRecordingTimerHasZeroHorizontalJitter() {
+        var measuredWidths: Set<Int> = []
+
+        for sec in 0..<3600 {
+            let statusLength = RecordingBadgeFormatter.statusItemLength(forElapsedSeconds: sec, isRecording: true)
+            #expect(statusLength == RecordingBadgeFormatter.recordingStatusItemLength)
+
+            let attrTitle = RecordingBadgeFormatter.attributedTimerTitle(elapsedSeconds: sec)
+            // Measure sub-pixel rounded to 0.01pt
+            let hundredthsOfPoint = Int((attrTitle.size().width * 100.0).rounded())
+            measuredWidths.insert(hundredthsOfPoint)
+        }
+
+        // Every single second from 00:00 (including 01:11, 08:48, 59:59) must render at the EXACT same width!
+        #expect(measuredWidths.count == 1)
+    }
+
+    @Test("Annotation Studio renders movable text, vectors, GPU blur/pixelate, crop, and Studio Backdrops")
+    func annotationRendererAndLayerTranslation() {
+        let base = Self.makeSolidImage(width: 1000, height: 700, red: 0.92, green: 0.94, blue: 0.98)
+        var textLayer = AnnotationItem(
+            tool: .text,
+            startPoint: CGPoint(x: 0.25, y: 0.25),
+            endPoint: CGPoint(x: 0.25, y: 0.25),
+            color: .lakeBlue,
+            strokeWidth: 3.5,
+            textPayload: "Movable Callout"
+        )
+        // Reposition text layer across canvas
+        textLayer.translate(dx: 0.30, dy: 0.25)
+        #expect(abs(textLayer.startPoint.x - 0.55) < 0.0001)
+        #expect(abs(textLayer.startPoint.y - 0.50) < 0.0001)
+
+        let items: [AnnotationItem] = [
+            AnnotationItem(tool: .arrow, startPoint: CGPoint(x: 0.1, y: 0.1), endPoint: CGPoint(x: 0.4, y: 0.4)),
+            AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 0.2, y: 0.2), endPoint: CGPoint(x: 0.6, y: 0.5)),
+            AnnotationItem(tool: .stepCounter, startPoint: CGPoint(x: 0.15, y: 0.75), endPoint: CGPoint(x: 0.15, y: 0.75), stepIndex: 1),
+            AnnotationItem(tool: .emoji, startPoint: CGPoint(x: 0.8, y: 0.2), endPoint: CGPoint(x: 0.8, y: 0.2), textPayload: "🚀"),
+            AnnotationItem(tool: .blur, startPoint: CGPoint(x: 0.3, y: 0.6), endPoint: CGPoint(x: 0.5, y: 0.8)),
+            AnnotationItem(tool: .pixelate, startPoint: CGPoint(x: 0.6, y: 0.6), endPoint: CGPoint(x: 0.85, y: 0.8)),
+            textLayer
+        ]
+
+        let renderer = AnnotationRenderer()
+        let directOut = renderer.render(baseImage: base, items: items, backdrop: .none)
+        #expect(directOut.width == 1000)
+        #expect(directOut.height == 700)
+
+        let studioBackdropOut = renderer.render(baseImage: base, items: items, backdrop: .oceanGradient)
+        #expect(studioBackdropOut.width > 1000)
+        #expect(studioBackdropOut.height > 700)
+    }
+
+    @Test("Hardware ImageIO exports valid PNG, JPEG, HEIC files and temporary Drag-and-Drop file")
+    func hardwareImageExportFormatsAndDragFile() throws {
+        let service = MacClipboardAndExportService()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotExportTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let img = Self.makeSolidImage(width: 640, height: 480, red: 0.15, green: 0.55, blue: 0.95)
+        let artifact = CapturedArtifact(image: img, mode: .singleWindow, suggestedFilename: "ExportCheck")
+
+        for format in ImageExportFormat.allCases {
+            let savedURL = try service.saveArtifact(artifact, format: format, directoryURL: tempDir)
+            #expect(FileManager.default.fileExists(atPath: savedURL.path))
+
+            let src = CGImageSourceCreateWithURL(savedURL as CFURL, nil)
+            #expect(src != nil)
+            let decoded = src.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            #expect(decoded?.width == 640)
+            #expect(decoded?.height == 480)
+        }
+
+        let dragURL = try service.writeTemporaryDragFile(artifact, format: .png)
+        #expect(FileManager.default.fileExists(atPath: dragURL.path))
+    }
+
+    @Test("Apple Silicon MultiWindowStudioCompositor encodes simultaneous dual-window Side-by-Side HEVC video")
+    func multiWindowStudioCompositorProducesValidHEVCVideo() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotVideoTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let outputURL = tempDir.appendingPathComponent("DualWindowStudio.mov")
+        let queue = DispatchQueue(label: "com.mainlake.lakeshot.test.compositor")
+
+        let compositor = try MultiWindowStudioCompositor(
+            outputURL: outputURL,
+            windowCount: 2,
+            layout: .sideBySide,
+            canvasWidth: 1280,
+            canvasHeight: 720,
+            codec: .hevc,
+            fps: 30,
+            enableSystemAudio: false,
+            enableMicrophoneAudio: false,
+            queue: queue
+        )
+
+        // Feed 12 frames from Window #0 and Window #1 at 30fps timestamps
+        for frameIdx in 0..<12 {
+            let pts = CMTime(value: CMTimeValue(frameIdx), timescale: 30)
+            let sample0 = try Self.makeSyntheticScreenSampleBuffer(width: 800, height: 600, pts: pts, red: 40, green: 140, blue: 240)
+            let sample1 = try Self.makeSyntheticScreenSampleBuffer(width: 800, height: 600, pts: pts, red: 50, green: 200, blue: 120)
+
+            queue.sync {
+                compositor.receiveWindowFrame(sample0, windowIndex: 0)
+                compositor.receiveWindowFrame(sample1, windowIndex: 1)
+            }
+        }
+
+        try await compositor.finishWriting()
+        #expect(FileManager.default.fileExists(atPath: outputURL.path))
+
+        let asset = AVURLAsset(url: outputURL)
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        #expect(videoTracks.count == 1)
+
+        let naturalSize = try await videoTracks[0].load(.naturalSize)
+        #expect(Int(naturalSize.width) == 1280)
+        #expect(Int(naturalSize.height) == 720)
+    }
+
+    // MARK: - Synthetic Media Helpers
+
+    private static func makeImageWithPositionedTexts(
+        width: Int,
+        height: Int,
+        entries: [(String, CGPoint)]
+    ) -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+
+        ctx.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        for (text, pos) in entries {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.boldSystemFont(ofSize: 44),
+                .foregroundColor: NSColor.black
+            ]
+            let attrStr = NSAttributedString(string: text, attributes: attrs)
+            let line = CTLineCreateWithAttributedString(attrStr)
+            ctx.textPosition = pos
+            CTLineDraw(line, ctx)
+        }
+
+        return ctx.makeImage()!
+    }
+
+    private static func makeSolidImage(width: Int, height: Int, red: CGFloat, green: CGFloat, blue: CGFloat) -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        ctx.setFillColor(CGColor(red: red, green: green, blue: blue, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()!
+    }
+
+    private static func makeSyntheticScreenSampleBuffer(
+        width: Int,
+        height: Int,
+        pts: CMTime,
+        red: UInt8,
+        green: UInt8,
+        blue: UInt8
+    ) throws -> CMSampleBuffer {
+        var pixelBufferOut: CVPixelBuffer?
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary
+        ]
+        CVPixelBufferCreate(
+            nil,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            attrs as CFDictionary,
+            &pixelBufferOut
+        )
+        let pixelBuffer = pixelBufferOut!
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            for y in 0..<height {
+                let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt8.self)
+                for x in 0..<width {
+                    row[x * 4 + 0] = blue
+                    row[x * 4 + 1] = green
+                    row[x * 4 + 2] = red
+                    row[x * 4 + 3] = 255
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+
+        var formatDesc: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixelBuffer, formatDescriptionOut: &formatDesc)
+
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 30),
+            presentationTimeStamp: pts,
+            decodeTimeStamp: .invalid
+        )
+        var sampleBufferOut: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: nil,
+            imageBuffer: pixelBuffer,
+            formatDescription: formatDesc!,
+            sampleTiming: &timing,
+            sampleBufferOut: &sampleBufferOut
+        )
+        let sb = sampleBufferOut!
+
+        // Attach ScreenCaptureKit SCFrameStatus.complete (rawValue = 0) attachment expected by recorder
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true) {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            let key = Unmanaged.passUnretained("SCStreamFrameInfoStatus" as CFString).toOpaque()
+            // Also set actual SCStreamFrameInfo.status key
+            let scKey = Unmanaged.passUnretained(SCStreamFrameInfo.status.rawValue as CFString).toOpaque()
+            let zeroNum = NSNumber(value: 0)
+            let val = Unmanaged.passUnretained(zeroNum).toOpaque()
+            CFDictionarySetValue(dict, key, val)
+            CFDictionarySetValue(dict, scKey, val)
+        }
+        return sb
+    }
+}
+
+import ScreenCaptureKit
+
+private final class DummyEngine: ScreenCaptureEngineProtocol, @unchecked Sendable {
+    let image: CGImage
+    init(image: CGImage) { self.image = image }
+    func prepareFrozenDisplaySnapshot() async throws -> FrozenDisplaySnapshot {
+        FrozenDisplaySnapshot(displayID: 1, image: image, displayFrame: .zero, scaleFactor: 2, visibleWindows: [])
+    }
+    func fetchOpenWindowsWithThumbnails() async throws -> [WindowDescriptor] { [] }
+    func captureActiveDisplay() async throws -> CapturedArtifact { CapturedArtifact(image: image, mode: .activeDisplay) }
+    func captureWindow(windowID: UInt32, includeShadow: Bool) async throws -> CapturedArtifact { CapturedArtifact(image: image, mode: .singleWindow) }
+    func captureMultipleWindows(windowIDs: [UInt32], layout: MultiWindowLayoutStyle, includeShadow: Bool) async throws -> CapturedArtifact { CapturedArtifact(image: image, mode: .multiWindow) }
+    func listCapturableApplications() async throws -> [CapturableApplication] { [] }
+}
+
+private final class StaticSettingsRepo: SettingsRepositoryProtocol, @unchecked Sendable {
+    let settings: LakeshotSettings
+    init(_ settings: LakeshotSettings) { self.settings = settings }
+    func loadSettings() -> LakeshotSettings { settings }
+    func saveSettings(_ settings: LakeshotSettings) {}
+}
