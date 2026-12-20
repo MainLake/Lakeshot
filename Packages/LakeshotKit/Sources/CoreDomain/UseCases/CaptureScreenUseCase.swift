@@ -7,6 +7,9 @@ public struct CaptureScreenUseCase: Sendable {
     private let exportService: ClipboardAndExportServiceProtocol
     private let settingsRepository: SettingsRepositoryProtocol
 
+    /// A failed automatic copy must still leave the capture available for preview or saving.
+    public var onAutomaticCopyFailure: (@Sendable (Error) -> Void)?
+
     public init(
         captureEngine: ScreenCaptureEngineProtocol,
         exportService: ClipboardAndExportServiceProtocol,
@@ -92,7 +95,8 @@ public struct CaptureScreenUseCase: Sendable {
     private func applyPostCaptureDefaults(to artifact: CapturedArtifact) {
         let settings = settingsRepository.loadSettings()
         if settings.copyToClipboardAutomatically {
-            try? exportService.copyImageToClipboard(artifact)
+            do { try exportService.copyImageToClipboard(artifact) }
+            catch { onAutomaticCopyFailure?(error) }
         }
     }
 }

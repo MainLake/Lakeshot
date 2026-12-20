@@ -51,6 +51,14 @@ struct ReleaseBlockerRegressionTests {
         #expect(loaded.recording.keystrokeHUDPosition == defaults.recording.keystrokeHUDPosition)
     }
 
+    @Test("Invalid preference types are rejected and unknown future fields are ignored")
+    func settingsSchema() {
+        let invalid = Data(#"{"playCaptureSound":"yes"}"#.utf8)
+        #expect(UserDefaultsSettingsRepository.decodeTolerantly(invalid) == nil)
+        let future = Data(#"{"future":42,"playCaptureSound":false}"#.utf8)
+        #expect(UserDefaultsSettingsRepository.decodeTolerantly(future)?.playCaptureSound == false)
+    }
+
     @Test("Per-app audio choice and current-format settings round-trip unchanged")
     func settingsRoundTripKeepsEnumPayloads() throws {
         var custom = LakeshotSettings()
@@ -114,7 +122,8 @@ struct ReleaseBlockerRegressionTests {
 
     // MARK: - Smart Mix
 
-    @Test("Smart Mix folds system + microphone tracks into one audio track without touching video")
+    @Test("Smart Mix folds system + microphone tracks into one audio track without touching video",
+          .enabled("H.264 MOV writer unavailable") { await TestCapabilities.video(.h264, .mov, 320, 240) })
     func smartMixProducesSingleAudioTrack() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("lakeshot-mix-test-\(UUID().uuidString)", isDirectory: true)
@@ -200,10 +209,12 @@ struct ReleaseBlockerRegressionTests {
             ]
         )
         writer.add(input)
-        #expect(writer.startWriting())
+        try #require(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
+        let deadline = ContinuousClock.now + .seconds(15)
         for frame in 0..<30 {
             while !input.isReadyForMoreMediaData {
+                try #require(writer.status == .writing && ContinuousClock.now < deadline)
                 try await Task.sleep(for: .milliseconds(5))
             }
             var pixelBuffer: CVPixelBuffer?
