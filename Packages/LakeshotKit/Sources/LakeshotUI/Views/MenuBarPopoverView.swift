@@ -43,6 +43,11 @@ public struct MenuBarPopoverView: View {
                 recordingSection
             }
 
+            if coordinator.settings.captureHistoryEnabled && !coordinator.recentCaptures.isEmpty {
+                Divider()
+                RecentCapturesStrip(coordinator: coordinator)
+            }
+
             Divider()
 
             footerSection
