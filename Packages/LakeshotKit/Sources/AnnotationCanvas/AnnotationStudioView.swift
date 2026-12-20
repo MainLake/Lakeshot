@@ -7,6 +7,7 @@ import SwiftUI
 public struct AnnotationStudioView: View {
     private let originalArtifact: CapturedArtifact
     private let onComplete: (CapturedArtifact, AnnotationCompletionAction) -> Void
+    private let sensitiveRegionScanner: SensitiveRegionScanner?
 
     @State private var selectedTool: AnnotationTool = .arrow
     @State private var selectedColor: RGBAColor = .coralRed
@@ -40,9 +41,11 @@ public struct AnnotationStudioView: View {
 
     public init(
         artifact: CapturedArtifact,
+        sensitiveRegionScanner: SensitiveRegionScanner? = nil,
         onComplete: @escaping (CapturedArtifact, AnnotationCompletionAction) -> Void
     ) {
         self.originalArtifact = artifact
+        self.sensitiveRegionScanner = sensitiveRegionScanner
         self.onComplete = onComplete
         self._renderedPreview = State(initialValue: artifact.image)
     }
@@ -121,7 +124,7 @@ public struct AnnotationStudioView: View {
 
     private var primaryToolStrip: some View {
         HStack(spacing: 6) {
-            ForEach(AnnotationTool.allCases, id: \.self) { tool in
+            ForEach(AnnotationTool.toolbarCases, id: \.self) { tool in
                 let isActive = selectedTool == tool
                 Button {
                     selectedTool = tool
@@ -275,6 +278,15 @@ public struct AnnotationStudioView: View {
             }
 
             Spacer()
+
+            if let sensitiveRegionScanner {
+                AutoRedactButton(image: originalArtifact.image, existingItems: items, scanner: sensitiveRegionScanner) { newItems in
+                    items.append(contentsOf: newItems)
+                    redoStack.removeAll()
+                    refreshPreview()
+                }
+                Divider().frame(height: 20)
+            }
 
             // Studio Backdrop Beautifier
             HStack(spacing: 6) {
@@ -523,7 +535,7 @@ public struct AnnotationStudioView: View {
                     with: .color(strokeColor.opacity(draft.tool == .highlighter ? 0.4 : 0.95)),
                     lineWidth: draft.tool == .highlighter ? 18 : draft.strokeWidth
                 )
-            case .rectangle, .blur, .pixelate, .smartErase, .crop:
+            case .rectangle, .blur, .pixelate, .smartErase, .crop, .redact:
                 let path = Path(roundedRect: rect, cornerRadius: 6)
                 context.stroke(
                     path,

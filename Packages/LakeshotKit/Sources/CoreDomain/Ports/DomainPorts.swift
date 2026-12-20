@@ -64,6 +64,8 @@ public protocol ClipboardAndExportServiceProtocol: Sendable {
     func writeTemporaryDragFile(_ artifact: CapturedArtifact, format: ImageExportFormat) throws -> URL
     func recognizeTextOffline(in image: CGImage) async throws -> String
     func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock]
+    /// Offline OCR + `SensitiveDataDetector`: regions tight to each sensitive match, for Auto-Redact.
+    func locateSensitiveRegions(in image: CGImage) async throws -> [SensitiveRegion]
 }
 
 public protocol PermissionServiceProtocol: Sendable {
