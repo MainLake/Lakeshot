@@ -442,7 +442,11 @@ public final class LakeshotCoordinator {
     public func openAnnotationStudio(for artifact: CapturedArtifact) {
         closeAnnotationWindow()
 
-        let studioView = AnnotationStudioView(artifact: artifact) { [weak self] editedArtifact, action in
+        let exportService = self.exportService
+        let studioView = AnnotationStudioView(
+            artifact: artifact,
+            sensitiveRegionScanner: { image in try await exportService.locateSensitiveRegions(in: image) }
+        ) { [weak self] editedArtifact, action in
             guard let self else { return }
             self.closeAnnotationWindow()
 

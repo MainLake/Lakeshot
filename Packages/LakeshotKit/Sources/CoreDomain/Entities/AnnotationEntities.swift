@@ -15,6 +15,13 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
     case pixelate
     case smartErase
     case crop
+    /// Opaque solid box. Unlike blur/pixelate nothing of the covered pixels survives; used by Auto-Redact.
+    case redact
+
+    /// Tools offered in the Annotation Studio tool strip (`redact` is only created by Auto-Redact).
+    public static var toolbarCases: [AnnotationTool] {
+        allCases.filter { $0 != .redact }
+    }
 
     public var displayName: String {
         switch self {
@@ -30,6 +37,7 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
         case .pixelate: return "Pixel"
         case .smartErase: return "Erase"
         case .crop: return "Crop"
+        case .redact: return "Redact"
         }
     }
 
@@ -47,6 +55,7 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
         case .pixelate: return "Drag over sensitive data to pixelate"
         case .smartErase: return "Cover unwanted UI elements using surrounding background color"
         case .crop: return "Drag to crop image canvas"
+        case .redact: return "Cover sensitive data with an opaque box"
         }
     }
 
@@ -64,6 +73,7 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
         case .pixelate: return "squareshape.split.3x3"
         case .smartErase: return "eraser.fill"
         case .crop: return "crop"
+        case .redact: return "eye.slash.fill"
         }
     }
 }

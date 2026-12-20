@@ -162,6 +162,10 @@ private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchec
     func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock] {
         [OCRTextBlock(text: "Sample OCR", normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1))]
     }
+
+    func locateSensitiveRegions(in image: CGImage) async throws -> [SensitiveRegion] {
+        []
+    }
 }
 
 private final class InMemorySettingsRepo: SettingsRepositoryProtocol, @unchecked Sendable {

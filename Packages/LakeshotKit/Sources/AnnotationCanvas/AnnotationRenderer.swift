@@ -110,6 +110,13 @@ public struct AnnotationRenderer: Sendable {
                     ctx.addPath(path)
                     ctx.fillPath()
 
+                case .redact:
+                    // Fully opaque, pixel-aligned fill: nothing of the covered text survives.
+                    ctx.setFillColor(
+                        CGColor(red: item.color.red, green: item.color.green, blue: item.color.blue, alpha: 1.0)
+                    )
+                    ctx.fill(rect.integral.intersection(fullBounds))
+
                 case .rectangle:
                     ctx.setStrokeColor(strokeColor)
                     ctx.setLineWidth(scaledWidth)
