@@ -10,7 +10,7 @@ import SwiftUI
 /// Destroys transient windows and clears references immediately on dismiss to maintain < 25 MB idle footprint.
 @MainActor
 @Observable
-public final class LakeshotCoordinator {
+public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     public private(set) var settings: LakeshotSettings
     public private(set) var permissionStatus = PermissionStatus(screenCaptureGranted: false, microphoneGranted: false)
     public private(set) var availableMicrophones: [AudioInputDevice] = []
@@ -57,6 +57,7 @@ public final class LakeshotCoordinator {
         self.permissionService = permissionService
         self.settingsRepository = settingsRepository
         self.settings = settingsRepository.loadSettings()
+        super.init()
 
         let hk = GlobalHotkeyManager { [weak self] action in
             self?.handleGlobalHotkey(action)
@@ -486,6 +487,15 @@ public final class LakeshotCoordinator {
         annotationWindow = nil
     }
 
+    public func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              window === settingsWindow || window === onboardingWindow else { return }
+        window.delegate = nil
+        window.contentView = nil
+        if window === settingsWindow { settingsWindow = nil }
+        if window === onboardingWindow { onboardingWindow = nil }
+    }
+
     public func openSettingsWindow() {
         onDismissMenuPopover?()
         if let existing = settingsWindow {
@@ -499,13 +509,14 @@ public final class LakeshotCoordinator {
             backing: .buffered,
             defer: false
         )
+        settingsWindow = window
+        window.delegate = self
         window.title = "Lakeshot Settings"
         window.isReleasedWhenClosed = false
         window.center()
         window.contentView = NSHostingView(rootView: LakeshotSettingsView(coordinator: self))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        self.settingsWindow = window
     }
 
     public func openOnboardingWindow() {
@@ -521,19 +532,18 @@ public final class LakeshotCoordinator {
             backing: .buffered,
             defer: false
         )
+        onboardingWindow = window
+        window.delegate = self
         window.title = "Welcome to Lakeshot"
         window.isReleasedWhenClosed = false
         window.center()
         window.contentView = NSHostingView(
-            rootView: OnboardingView(coordinator: self) { [weak self] in
-                self?.onboardingWindow?.contentView = nil
-                self?.onboardingWindow?.close()
-                self?.onboardingWindow = nil
+            rootView: OnboardingView(coordinator: self) { [weak window] in
+                window?.close()
             }
         )
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        self.onboardingWindow = window
     }
 
     // MARK: - Private Helpers

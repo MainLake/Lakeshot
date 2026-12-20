@@ -53,6 +53,7 @@ let package = Package(
             name: "CoreDomainTests",
             dependencies: [
                 "CoreDomain",
+                "CaptureEngine",
                 "LakeshotDesignSystem",
                 "AnnotationCanvas",
                 "MacSystemBridge",

@@ -15,7 +15,8 @@ public struct AnnotationStudioView: View {
     @State private var items: [AnnotationItem] = []
     @State private var redoStack: [AnnotationItem] = []
     @State private var selectedItemID: UUID?
-    @State private var isDraggingExistingItem = false
+    @State private var dragBackground: CGImage?
+    @GestureState private var gestureActive = false
     @State private var lastDragNormalized: CGPoint?
     @State private var activeDraft: AnnotationItem?
     @State private var nextStepNumber: Int = 1
@@ -73,7 +74,7 @@ public struct AnnotationStudioView: View {
                     )
 
                     ZStack {
-                        Image(decorative: renderedPreview, scale: 1.0)
+                        Image(decorative: dragBackground ?? renderedPreview, scale: 1.0)
                             .resizable()
                             .interpolation(.high)
                             .frame(width: fittedSize.width, height: fittedSize.height)
@@ -82,6 +83,11 @@ public struct AnnotationStudioView: View {
 
                         if let selID = selectedItemID,
                            let selItem = items.first(where: { $0.id == selID }) {
+                            if dragBackground != nil {
+                                draftOverlay(draft: selItem, canvasSize: fittedSize)
+                                    .frame(width: fittedSize.width, height: fittedSize.height)
+                                    .clipped()
+                            }
                             selectionHighlightOverlay(item: selItem, canvasSize: fittedSize)
                                 .frame(width: fittedSize.width, height: fittedSize.height)
                         }
@@ -94,6 +100,9 @@ public struct AnnotationStudioView: View {
                     .frame(width: fittedSize.width, height: fittedSize.height)
                     .contentShape(Rectangle())
                     .gesture(canvasGesture(canvasSize: fittedSize))
+                    .onChange(of: gestureActive) { _, active in
+                        if !active { finishDrag() }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -335,6 +344,7 @@ public struct AnnotationStudioView: View {
 
     private func canvasGesture(canvasSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($gestureActive) { _, active, _ in active = true }
             .onChanged { value in
                 // The preview shows the image after crop and backdrop, but items live in source-image
                 // coordinates, so convert what the pointer touches back to the source image.
@@ -349,27 +359,31 @@ public struct AnnotationStudioView: View {
                 if lastDragNormalized == nil && activeDraft == nil {
                     if selectedTool == .selectMove, let hitID = hitTestAnnotation(at: startNorm) {
                         selectedItemID = hitID
-                        isDraggingExistingItem = true
                         lastDragNormalized = startNorm
                         syncTextInspectorIfNeeded(for: hitID)
                     } else if (selectedTool == .text || selectedTool == .emoji || selectedTool == .stepCounter),
                               let hitID = hitTestPointItem(at: startNorm) {
                         selectedItemID = hitID
-                        isDraggingExistingItem = true
                         lastDragNormalized = startNorm
                         syncTextInspectorIfNeeded(for: hitID)
                     }
                 }
 
-                if isDraggingExistingItem {
+                if lastDragNormalized != nil {
                     if let selID = selectedItemID,
                        let prev = lastDragNormalized,
                        let index = items.firstIndex(where: { $0.id == selID }) {
+                        guard currentNorm != prev else { return }
+                        if dragBackground == nil {
+                            dragBackground = renderer.dragBackground(
+                                baseImage: originalArtifact.image, items: items, moving: items[index],
+                                backdrop: backdropStyle, committed: renderedPreview
+                            )
+                        }
                         let dx = currentNorm.x - prev.x
                         let dy = currentNorm.y - prev.y
                         items[index].translate(dx: dx, dy: dy)
                         lastDragNormalized = currentNorm
-                        refreshPreview()
                     }
                     return
                 }
@@ -400,12 +414,8 @@ public struct AnnotationStudioView: View {
                 }
             }
             .onEnded { _ in
-                gestureMapping = nil
-                if isDraggingExistingItem || selectedTool == .selectMove {
-                    isDraggingExistingItem = false
-                    lastDragNormalized = nil
-                    return
-                }
+                defer { finishDrag() }
+                if lastDragNormalized != nil || selectedTool == .selectMove { return }
 
                 guard let draft = activeDraft else { return }
                 activeDraft = nil
@@ -417,6 +427,16 @@ public struct AnnotationStudioView: View {
                 }
                 refreshPreview()
             }
+    }
+
+    private func finishDrag() {
+        gestureMapping = nil
+        lastDragNormalized = nil
+        activeDraft = nil
+        if dragBackground != nil {
+            dragBackground = nil
+            refreshPreview()
+        }
     }
 
     private func hitTestPointItem(at normPoint: CGPoint) -> UUID? {

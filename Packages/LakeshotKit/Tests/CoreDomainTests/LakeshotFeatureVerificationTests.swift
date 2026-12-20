@@ -1,4 +1,4 @@
-import AnnotationCanvas
+@testable import AnnotationCanvas
 import AppKit
 import AVFoundation
 import CoreDomain
@@ -299,22 +299,7 @@ struct LakeshotFeatureVerificationTests {
     @Test("MenuBarPopoverView dynamically adapts preferredContentSize with zero empty dead space")
     @MainActor
     func menuBarPopoverDynamicIntrinsicSizing() {
-        let dummyImg = Self.makeSolidImage(width: 400, height: 300, red: 0.2, green: 0.3, blue: 0.4)
-        let engine = DummyEngine(image: dummyImg)
-        let exportSvc = MacClipboardAndExportService(
-            pasteboardName: NSPasteboard.Name("com.mainlake.lakeshot.test.popover.\(UUID().uuidString)")
-        )
-        let repo = StaticSettingsRepo(LakeshotSettings())
-        let useCase = CaptureScreenUseCase(captureEngine: engine, exportService: exportSvc, settingsRepository: repo)
-        let coordinator = LakeshotCoordinator(
-            captureUseCase: useCase,
-            captureEngine: engine,
-            recordingEngine: DummyRecorder(),
-            exportService: exportSvc,
-            permissionService: DummyPermissionSvc(),
-            settingsRepository: repo
-        )
-
+        let coordinator = makeCoordinator()
         let hosting = NSHostingController(rootView: MenuBarPopoverView(coordinator: coordinator))
         hosting.sizingOptions = [.preferredContentSize]
         hosting.view.layoutSubtreeIfNeeded()
@@ -322,6 +307,63 @@ struct LakeshotFeatureVerificationTests {
         let fitting = hosting.view.fittingSize
         #expect(Int(fitting.width) == 356)
         #expect(fitting.height > 440 && fitting.height < 720)
+    }
+
+    @MainActor
+    private func makeCoordinator() -> LakeshotCoordinator {
+        let dummyImg = Self.makeSolidImage(width: 400, height: 300, red: 0.2, green: 0.3, blue: 0.4)
+        let engine = DummyEngine(image: dummyImg)
+        let exportSvc = MacClipboardAndExportService(
+            pasteboardName: NSPasteboard.Name("com.mainlake.lakeshot.test.popover.\(UUID().uuidString)")
+        )
+        let repo = StaticSettingsRepo(LakeshotSettings())
+        let useCase = CaptureScreenUseCase(captureEngine: engine, exportService: exportSvc, settingsRepository: repo)
+        return LakeshotCoordinator(
+            captureUseCase: useCase,
+            captureEngine: engine,
+            recordingEngine: DummyRecorder(),
+            exportService: exportSvc,
+            permissionService: DummyPermissionSvc(),
+            settingsRepository: repo
+        )
+    }
+
+    @Test("Closing settings and onboarding detaches the view and allows a fresh window")
+    @MainActor
+    func transientWindowsClose() throws {
+        let app = NSApplication.shared
+        let coordinator = makeCoordinator()
+        for open in [coordinator.openSettingsWindow, coordinator.openOnboardingWindow] {
+            open()
+            let first = try #require(app.windows.first { $0.delegate === coordinator })
+            first.close()
+            #expect(first.contentView == nil)
+            #expect(first.delegate == nil)
+            open()
+            let second = try #require(app.windows.first { $0.delegate === coordinator })
+            second.close()
+            #expect(first !== second)
+        }
+    }
+
+    @Test("Drag backgrounds omit moving vectors and preserve committed privacy filters")
+    func dragLayers() {
+        let renderer = AnnotationRenderer()
+        let image = Self.makeSolidImage(width: 2000, height: 800, red: 0.3, green: 0.5, blue: 0.6)
+        for tool in [AnnotationTool.rectangle, .blur, .pixelate, .smartErase, .crop] {
+            let item = AnnotationItem(tool: tool, startPoint: CGPoint(x: 0.2, y: 0.2),
+                                      endPoint: CGPoint(x: 0.7, y: 0.7))
+            let committed = renderer.render(baseImage: image, items: [item])
+            let background = renderer.dragBackground(baseImage: image, items: [item], moving: item,
+                                                      backdrop: .none, committed: committed)
+            if tool == .rectangle {
+                #expect(background === image)
+                #expect(committed !== image)
+                #expect(committed.width == 2000 && committed.height == 800)
+            } else {
+                #expect(background === committed)
+            }
+        }
     }
 
     // MARK: - Synthetic Media Helpers

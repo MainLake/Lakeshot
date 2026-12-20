@@ -30,7 +30,7 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
         }
 
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) else {
             throw LakeshotError.noDisplayAvailable
         }
 
@@ -137,15 +137,14 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
             throw LakeshotError.screenPermissionDenied
         }
 
-        let scaleFactor = await MainActor.run {
-            NSScreen.main?.backingScaleFactor ?? 2.0
-        }
-
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         guard let targetWindow = content.windows.first(where: { $0.windowID == windowID }) else {
             throw LakeshotError.windowNotFound
         }
 
+        let displays = await Self.displayGeometry(content.displays)
+        let scaleFactor = CaptureDisplay.owner(of: targetWindow.frame, in: displays)?.scale
+            ?? displays.first?.scale ?? 1
         let image = try await Self.captureIndependentWindowImage(
             targetWindow,
             scaleFactor: scaleFactor,
@@ -174,10 +173,6 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
             return try await captureWindow(windowID: singleID, includeShadow: includeShadow)
         }
 
-        let scaleFactor = await MainActor.run {
-            NSScreen.main?.backingScaleFactor ?? 2.0
-        }
-
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         // Preserve exact user-chosen ordering!
         let orderedWindows: [SCWindow] = windowIDs.compactMap { targetID in
@@ -187,51 +182,62 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
             throw LakeshotError.windowNotFound
         }
 
-        if layout == .originalScreenPositions, let scDisplay = content.displays.first {
-            var unionRect = orderedWindows[0].frame
-            for win in orderedWindows.dropFirst() {
-                unionRect = unionRect.union(win.frame)
+        let displays = await Self.displayGeometry(content.displays)
+        if layout == .originalScreenPositions {
+            guard let plan = WindowComposition(windows: orderedWindows.map(\.frame), displays: displays,
+                                               padding: includeShadow ? 36 : 0) else {
+                throw LakeshotError.noDisplayAvailable
             }
-            let padding: CGFloat = includeShadow ? 36.0 : 0.0
-            let paddedRect = unionRect.insetBy(dx: -padding, dy: -padding)
-                .intersection(scDisplay.frame)
-
-            let filter = SCContentFilter(display: scDisplay, including: orderedWindows)
-            let config = SCStreamConfiguration()
-            config.sourceRect = CGRect(
-                x: paddedRect.origin.x - scDisplay.frame.origin.x,
-                y: paddedRect.origin.y - scDisplay.frame.origin.y,
-                width: paddedRect.width,
-                height: paddedRect.height
-            )
-            config.width = max(1, Int(paddedRect.width * scaleFactor))
-            config.height = max(1, Int(paddedRect.height * scaleFactor))
-            config.showsCursor = false
-            config.ignoreShadowsDisplay = !includeShadow
-            config.shouldBeOpaque = false
-            config.backgroundColor = .clear
-
-            let image = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: config
-            )
-
-            return CapturedArtifact(image: image, mode: .multiWindow, scaleFactor: scaleFactor)
+            var canvas: CGContext?
+            for tile in plan.tiles {
+                guard let display = content.displays.first(where: { $0.displayID == tile.display.id }) else {
+                    throw LakeshotError.noDisplayAvailable
+                }
+                let filter = SCContentFilter(display: display, including: orderedWindows)
+                let config = SCStreamConfiguration()
+                config.sourceRect = tile.source
+                config.width = max(1, Int(ceil(tile.source.width * tile.display.scale)))
+                config.height = max(1, Int(ceil(tile.source.height * tile.display.scale)))
+                config.showsCursor = false
+                config.ignoreShadowsDisplay = !includeShadow
+                config.shouldBeOpaque = false
+                config.backgroundColor = .clear
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                if plan.tiles.count == 1 {
+                    return CapturedArtifact(image: image, mode: .multiWindow, scaleFactor: plan.scale)
+                }
+                if canvas == nil {
+                    canvas = CGContext(data: nil, width: Int(plan.size.width), height: Int(plan.size.height),
+                                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                    guard let context = canvas else {
+                        throw LakeshotError.captureFailed(reason: "Cannot allocate window canvas.")
+                    }
+                    context.clear(CGRect(origin: .zero, size: plan.size))
+                    context.interpolationQuality = .high
+                }
+                canvas?.draw(image, in: tile.destination)
+            }
+            guard let image = canvas?.makeImage() else {
+                throw LakeshotError.captureFailed(reason: "Cannot compose windows.")
+            }
+            return CapturedArtifact(image: image, mode: .multiWindow, scaleFactor: plan.scale)
         }
 
-        // Studio Arranged Layout (Side-by-Side or Top-and-Bottom):
-        // Captures each window independently (zero occlusion even if overlapping!) and arranges cleanly on a studio canvas.
+        let scales = orderedWindows.map {
+            CaptureDisplay.owner(of: $0.frame, in: displays)?.scale ?? displays.first?.scale ?? 1
+        }
+        let scaleFactor = scales.max() ?? 1
         var capturedImages: [CGImage] = []
-        for win in orderedWindows {
+        for (win, scale) in zip(orderedWindows, scales) {
             let img = try await Self.captureIndependentWindowImage(
-                win,
-                scaleFactor: scaleFactor,
-                includeShadow: includeShadow
+                win, scaleFactor: scale, includeShadow: includeShadow
             )
             capturedImages.append(img)
         }
 
-        let arranged = try Self.composeStudioGrid(images: capturedImages, layout: layout, scaleFactor: scaleFactor)
+        let arranged = try Self.composeStudioGrid(images: capturedImages, scales: scales,
+                                                  layout: layout, scaleFactor: scaleFactor)
         return CapturedArtifact(
             image: arranged,
             mode: .multiWindow,
@@ -263,6 +269,22 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
     }
 
     // MARK: - Helpers
+
+    private static func displayGeometry(_ displays: [SCDisplay]) async -> [CaptureDisplay] {
+        // Join by ID only. NSScreen.frame uses AppKit's opposite Y axis.
+        let scales = await MainActor.run {
+            var result: [CGDirectDisplayID: CGFloat] = [:]
+            for screen in NSScreen.screens {
+                if let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                    result[id.uint32Value] = screen.backingScaleFactor
+                }
+            }
+            return result
+        }
+        return displays.map {
+            CaptureDisplay(id: $0.displayID, frame: $0.frame, scale: scales[$0.displayID] ?? 1)
+        }
+    }
 
     private static func isUserCapturableWindow(_ window: SCWindow, excludingBundleID: String?) -> Bool {
         let excludedSystemBundles: Set<String> = [
@@ -321,23 +343,28 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
 
     private static func composeStudioGrid(
         images: [CGImage],
+        scales: [CGFloat],
         layout: MultiWindowLayoutStyle,
         scaleFactor: CGFloat
     ) throws -> CGImage {
         let outerMargin = Int(48.0 * scaleFactor)
         let gap = Int(28.0 * scaleFactor)
 
+        let sizes = zip(images, scales).map { image, scale in
+            (width: Int((CGFloat(image.width) * scaleFactor / scale).rounded()),
+             height: Int((CGFloat(image.height) * scaleFactor / scale).rounded()))
+        }
         let canvasWidth: Int
         let canvasHeight: Int
 
         if layout == .topAndBottom {
-            let maxW = images.map(\.width).max() ?? 800
-            let sumH = images.map(\.height).reduce(0, +) + gap * max(0, images.count - 1)
+            let maxW = sizes.map(\.width).max() ?? 800
+            let sumH = sizes.map(\.height).reduce(0, +) + gap * max(0, images.count - 1)
             canvasWidth = maxW + outerMargin * 2
             canvasHeight = sumH + outerMargin * 2
         } else {
             // Side-by-side normalized to clean proportional heights
-            let targetHeight = images.map(\.height).max() ?? 900
+            let targetHeight = sizes.map(\.height).max() ?? 900
             let scaledWidths = images.map { img in
                 Int((CGFloat(img.width) * (CGFloat(targetHeight) / CGFloat(max(1, img.height)))).rounded())
             }
@@ -377,10 +404,10 @@ public actor ScreenCaptureKitEngine: ScreenCaptureEngineProtocol {
 
         if layout == .topAndBottom {
             var currentTopY = canvasHeight - outerMargin
-            for img in images {
-                let x = (canvasWidth - img.width) / 2
-                let y = currentTopY - img.height
-                ctx.draw(img, in: CGRect(x: x, y: y, width: img.width, height: img.height))
+            for (img, size) in zip(images, sizes) {
+                let x = (canvasWidth - size.width) / 2
+                let y = currentTopY - size.height
+                ctx.draw(img, in: CGRect(x: x, y: y, width: size.width, height: size.height))
                 currentTopY = y - gap
             }
         } else {
