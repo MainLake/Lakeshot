@@ -15,13 +15,26 @@ struct LakeshotMain {
 }
 
 /// Lightweight AppKit Menu Bar agent.
-/// Keeps zero SwiftUI view trees alive while idle in the menu bar; locks NSStatusItem width and uses
-/// tabular monospaced digits during recording so the menu bar counter never shifts or jitters.
+/// Uses dynamic `preferredContentSize` on NSHostingController so NSPopover always fits its SwiftUI content
+/// edge-to-edge with zero top clipping and zero empty bottom space in both idle and recording states.
 @MainActor
 final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var container: DependencyContainer!
     private var statusItem: NSStatusItem!
     private var popover: NSPopover?
+    private var lastIsRecordingState: Bool?
+
+    private lazy var idleMenuIcon: NSImage? = {
+        let img = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
+        img?.isTemplate = true
+        return img
+    }()
+
+    private lazy var recordingMenuIcon: NSImage? = {
+        let img = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")
+        let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
+        return img?.withSymbolConfiguration(config)
+    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         container = DependencyContainer()
@@ -35,10 +48,8 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: RecordingBadgeFormatter.idleStatusItemLength)
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
-            image?.isTemplate = true
-            button.image = image
-            button.imagePosition = .imageLeading
+            button.image = idleMenuIcon
+            button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(toggleStatusPopover(_:))
         }
@@ -53,14 +64,17 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
         guard let button = statusItem.button else { return }
 
+        let hostingController = NSHostingController(
+            rootView: MenuBarPopoverView(coordinator: container.coordinator)
+        )
+        // Automatically sync NSPopover height to exact SwiftUI intrinsic size (idle vs recording)
+        hostingController.sizingOptions = [.preferredContentSize]
+
         let newPopover = NSPopover()
         newPopover.behavior = .transient
         newPopover.animates = true
         newPopover.delegate = self
-        newPopover.contentSize = NSSize(width: 356, height: 604)
-        newPopover.contentViewController = NSHostingController(
-            rootView: MenuBarPopoverView(coordinator: container.coordinator)
-        )
+        newPopover.contentViewController = hostingController
         self.popover = newPopover
         newPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
@@ -94,18 +108,21 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             item.length = targetLength
         }
 
+        // Only swap button image & position when recording state actually transitions
+        if lastIsRecordingState != isRecording {
+            lastIsRecordingState = isRecording
+            if isRecording {
+                button.image = recordingMenuIcon
+                button.imagePosition = .imageLeading
+            } else {
+                button.image = idleMenuIcon
+                button.imagePosition = .imageOnly
+                button.title = ""
+            }
+        }
+
         if isRecording {
-            let image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")
-            let config = NSImage.SymbolConfiguration(paletteColors: [.systemRed])
-            button.image = image?.withSymbolConfiguration(config)
-            button.imagePosition = .imageLeading
             button.attributedTitle = RecordingBadgeFormatter.attributedTimerTitle(elapsedSeconds: elapsed)
-        } else {
-            let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
-            image?.isTemplate = true
-            button.image = image
-            button.imagePosition = .imageOnly
-            button.title = ""
         }
     }
 }

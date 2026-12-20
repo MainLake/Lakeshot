@@ -277,6 +277,7 @@ public final class LakeshotCoordinator {
     }
 
     public func stopActiveRecording() {
+        onDismissMenuPopover?()
         recordingTimerTask?.cancel()
         recordingTimerTask = nil
         recordingEffectsController.stopEffects()
@@ -297,6 +298,32 @@ public final class LakeshotCoordinator {
                 isRecordingVideo = false
                 presentTransientStatus(error.localizedDescription)
             }
+        }
+    }
+
+    public func toggleLiveRecordingClickRipples() {
+        updateSettings { $0.recording.animateMouseClicks.toggle() }
+        if isRecordingVideo {
+            recordingEffectsController.startEffects(
+                enableClickRipples: settings.recording.animateMouseClicks,
+                enableKeystrokeHUD: settings.recording.showKeystrokeHUD,
+                keystrokePosition: settings.recording.keystrokeHUDPosition
+            )
+        }
+    }
+
+    public func toggleLiveRecordingKeystrokeHUD() {
+        let enabling = !settings.recording.showKeystrokeHUD
+        updateSettings { $0.recording.showKeystrokeHUD = enabling }
+        if enabling && !permissionStatus.accessibilityGranted {
+            ensureAccessibilityForKeystrokes()
+        }
+        if isRecordingVideo {
+            recordingEffectsController.startEffects(
+                enableClickRipples: settings.recording.animateMouseClicks,
+                enableKeystrokeHUD: settings.recording.showKeystrokeHUD,
+                keystrokePosition: settings.recording.keystrokeHUDPosition
+            )
         }
     }
 

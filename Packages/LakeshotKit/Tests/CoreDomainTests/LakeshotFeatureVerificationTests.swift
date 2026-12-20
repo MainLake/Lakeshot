@@ -10,6 +10,7 @@ import ImageIO
 @testable import LakeshotUI
 import MacSystemBridge
 @testable import MediaEncoding
+import SwiftUI
 import Testing
 
 @Suite("Lakeshot Feature Verification & Regression Tests")
@@ -295,6 +296,34 @@ struct LakeshotFeatureVerificationTests {
         #expect(Int(mp4Size.width) == 960 && Int(mp4Size.height) == 540)
     }
 
+    @Test("MenuBarPopoverView dynamically adapts preferredContentSize with zero empty dead space")
+    @MainActor
+    func menuBarPopoverDynamicIntrinsicSizing() {
+        let dummyImg = Self.makeSolidImage(width: 400, height: 300, red: 0.2, green: 0.3, blue: 0.4)
+        let engine = DummyEngine(image: dummyImg)
+        let exportSvc = MacClipboardAndExportService(
+            pasteboardName: NSPasteboard.Name("com.mainlake.lakeshot.test.popover.\(UUID().uuidString)")
+        )
+        let repo = StaticSettingsRepo(LakeshotSettings())
+        let useCase = CaptureScreenUseCase(captureEngine: engine, exportService: exportSvc, settingsRepository: repo)
+        let coordinator = LakeshotCoordinator(
+            captureUseCase: useCase,
+            captureEngine: engine,
+            recordingEngine: DummyRecorder(),
+            exportService: exportSvc,
+            permissionService: DummyPermissionSvc(),
+            settingsRepository: repo
+        )
+
+        let hosting = NSHostingController(rootView: MenuBarPopoverView(coordinator: coordinator))
+        hosting.sizingOptions = [.preferredContentSize]
+        hosting.view.layoutSubtreeIfNeeded()
+
+        let fitting = hosting.view.fittingSize
+        #expect(Int(fitting.width) == 356)
+        #expect(fitting.height > 440 && fitting.height < 720)
+    }
+
     // MARK: - Synthetic Media Helpers
 
     private static func makeImageWithPositionedTexts(
@@ -435,4 +464,20 @@ private final class StaticSettingsRepo: SettingsRepositoryProtocol, @unchecked S
     init(_ settings: LakeshotSettings) { self.settings = settings }
     func loadSettings() -> LakeshotSettings { settings }
     func saveSettings(_ settings: LakeshotSettings) {}
+}
+
+private final class DummyRecorder: ScreenRecordingEngineProtocol, @unchecked Sendable {
+    var isRecording: Bool { false }
+    func availableMicrophones() async -> [AudioInputDevice] { [] }
+    func startRecording(target: RecordingTarget, configuration: RecordingConfiguration, outputDirectoryURL: URL) async throws {}
+    func stopRecording() async throws -> [URL] { [] }
+}
+
+private final class DummyPermissionSvc: PermissionServiceProtocol, @unchecked Sendable {
+    func currentStatus() async -> PermissionStatus {
+        PermissionStatus(screenCaptureGranted: true, microphoneGranted: true, accessibilityGranted: true)
+    }
+    func requestScreenCaptureAccess() async -> Bool { true }
+    func requestMicrophoneAccess() async -> Bool { true }
+    func requestAccessibilityAccessIfNeeded() -> Bool { true }
 }

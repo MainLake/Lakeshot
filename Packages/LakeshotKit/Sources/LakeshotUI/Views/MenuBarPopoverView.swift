@@ -33,18 +33,25 @@ public struct MenuBarPopoverView: View {
                     )
             }
 
-            captureSection
-
-            Divider()
-
-            recordingSection
+            if coordinator.isRecordingVideo {
+                activeRecordingHeroCard
+                Divider()
+                captureSection
+            } else {
+                captureSection
+                Divider()
+                recordingSection
+            }
 
             Divider()
 
             footerSection
         }
-        .padding(15)
+        .padding(.horizontal, 15)
+        .padding(.top, 16)
+        .padding(.bottom, 14)
         .frame(width: 356)
+        .fixedSize(horizontal: false, vertical: true)
         .background(LakeshotTheme.panelBackground)
         .task {
             await coordinator.refreshSystemContext()
@@ -67,7 +74,7 @@ public struct MenuBarPopoverView: View {
                 HStack(spacing: 6) {
                     Text("Lakeshot")
                         .font(.system(size: 14.5, weight: .bold))
-                    Text("v0.2.2-alpha")
+                    Text("v0.2.3-alpha")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(LakeshotTheme.accentPrimary)
                         .padding(.horizontal, 6)
@@ -189,6 +196,82 @@ public struct MenuBarPopoverView: View {
         }
     }
 
+    private var activeRecordingHeroCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(LakeshotTheme.recordingRed)
+                        .frame(width: 8, height: 8)
+                    Text("RECORDING IN PROGRESS")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(LakeshotTheme.recordingRed)
+                }
+
+                Spacer()
+
+                Text(formattedDuration(coordinator.recordingElapsedSeconds))
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+            }
+
+            Button {
+                coordinator.stopActiveRecording()
+            } label: {
+                HStack {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("Stop & Save Recording")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("⌃⇧R")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(LakeshotTheme.recordingRed)
+                )
+            }
+            .buttonStyle(.plain)
+
+            // Live mid-recording visual toggles
+            HStack(spacing: 6) {
+                effectToggleChip(
+                    title: "Click Ripple",
+                    icon: "target",
+                    isActive: coordinator.settings.recording.animateMouseClicks,
+                    helpText: "Toggle click ripple animations live"
+                ) {
+                    coordinator.toggleLiveRecordingClickRipples()
+                }
+
+                effectToggleChip(
+                    title: "Keystrokes",
+                    icon: "keyboard",
+                    isActive: coordinator.settings.recording.showKeystrokeHUD,
+                    helpText: "Toggle live keystroke & typing banner"
+                ) {
+                    coordinator.toggleLiveRecordingKeystrokeHUD()
+                }
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(LakeshotTheme.recordingRed.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(LakeshotTheme.recordingRed.opacity(0.32), lineWidth: 1)
+        )
+    }
+
     private var recordingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -202,65 +285,39 @@ public struct MenuBarPopoverView: View {
             }
             .padding(.horizontal, 2)
 
-            if coordinator.isRecordingVideo {
-                Button {
-                    coordinator.stopActiveRecording()
-                } label: {
-                    HStack {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 9, height: 9)
-                        Text("Stop Recording (\(formattedDuration(coordinator.recordingElapsedSeconds)))")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                        Spacer()
-                        Text("⌃⇧R")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.9))
+            VStack(spacing: 7) {
+                resolutionAndFrameRateRow
+                appAudioSelectorBox
+                microphoneSelectorBox
+                visualEffectsToggleRow
+
+                // 3 Clear Recording Launch Modes
+                HStack(spacing: 6) {
+                    recordingStartButton(
+                        title: "Full Screen",
+                        subtitle: "⌃⇧R",
+                        icon: "record.circle.fill",
+                        prominent: true
+                    ) {
+                        coordinator.startFullscreenRecording()
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(LakeshotTheme.recordingRed)
-                    )
-                }
-                .buttonStyle(.plain)
-            } else {
-                VStack(spacing: 7) {
-                    resolutionAndFrameRateRow
-                    appAudioSelectorBox
-                    microphoneSelectorBox
-                    visualEffectsToggleRow
 
-                    // 3 Clear Recording Launch Modes
-                    HStack(spacing: 6) {
-                        recordingStartButton(
-                            title: "Full Screen",
-                            subtitle: "⌃⇧R",
-                            icon: "record.circle.fill",
-                            prominent: true
-                        ) {
-                            coordinator.startFullscreenRecording()
-                        }
+                    recordingStartButton(
+                        title: "Window(s)",
+                        subtitle: "1 or 2+ Studio",
+                        icon: "rectangle.split.2x1",
+                        prominent: false
+                    ) {
+                        coordinator.openWindowRecordingPicker()
+                    }
 
-                        recordingStartButton(
-                            title: "Window(s)",
-                            subtitle: "1 or 2+ Studio",
-                            icon: "rectangle.split.2x1",
-                            prominent: false
-                        ) {
-                            coordinator.openWindowRecordingPicker()
-                        }
-
-                        recordingStartButton(
-                            title: "Custom Area",
-                            subtitle: "Crop region",
-                            icon: "viewfinder.rectangular",
-                            prominent: false
-                        ) {
-                            coordinator.startAreaRecording()
-                        }
+                    recordingStartButton(
+                        title: "Custom Area",
+                        subtitle: "Crop region",
+                        icon: "viewfinder.rectangular",
+                        prominent: false
+                    ) {
+                        coordinator.startAreaRecording()
                     }
                 }
             }
