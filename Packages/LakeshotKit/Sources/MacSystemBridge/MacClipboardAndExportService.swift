@@ -14,6 +14,16 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
         self.pasteboardName = pasteboardName
     }
 
+    /// Scratch folder holding the files handed to Drag & Drop and AirDrop.
+    public static var temporaryDragBufferURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotDragBuffer", isDirectory: true)
+    }
+
+    /// Deletes drag files left behind by earlier sessions. Call once at launch, before any capture.
+    public static func purgeTemporaryDragBuffer(at folderURL: URL = MacClipboardAndExportService.temporaryDragBufferURL) {
+        try? FileManager.default.removeItem(at: folderURL)
+    }
+
     private var targetPasteboard: NSPasteboard {
         if let pasteboardName {
             return NSPasteboard(name: pasteboardName)
@@ -58,7 +68,7 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
         _ artifact: CapturedArtifact,
         format: ImageExportFormat
     ) throws -> URL {
-        let dragFolder = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotDragBuffer", isDirectory: true)
+        let dragFolder = Self.temporaryDragBufferURL
         try FileManager.default.createDirectory(at: dragFolder, withIntermediateDirectories: true)
         let fileURL = dragFolder
             .appendingPathComponent(artifact.suggestedFilename)

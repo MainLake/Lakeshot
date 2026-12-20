@@ -6,6 +6,7 @@ import SwiftUI
 /// Two-tier Settings UI: Simple Out-of-the-Box defaults + Pro Studio deep hardware, layout & audio controls.
 public struct LakeshotSettingsView: View {
     private let coordinator: LakeshotCoordinator
+    @State private var isConfirmingHistoryClear = false
 
     public init(coordinator: LakeshotCoordinator) {
         self.coordinator = coordinator
@@ -84,6 +85,70 @@ public struct LakeshotSettingsView: View {
 
                     Button("Choose Folder...") {
                         chooseOutputDirectory()
+                    }
+                }
+            }
+
+            Section("Recent Captures History") {
+                Toggle(
+                    "Keep recent captures so they can be reopened from the menu",
+                    isOn: Binding(
+                        get: { coordinator.settings.captureHistoryEnabled },
+                        set: { val in coordinator.updateSettings { $0.captureHistoryEnabled = val } }
+                    )
+                )
+
+                Stepper(
+                    "Keep up to \(coordinator.settings.captureHistoryMaxItems) captures",
+                    value: Binding(
+                        get: { coordinator.settings.captureHistoryMaxItems },
+                        set: { val in
+                            coordinator.updateSettings { $0.captureHistoryMaxItems = val }
+                            coordinator.applyCaptureHistoryLimits()
+                        }
+                    ),
+                    in: 5...100,
+                    step: 5
+                )
+                .disabled(!coordinator.settings.captureHistoryEnabled)
+
+                Stepper(
+                    "Remove captures older than \(coordinator.settings.captureHistoryMaxAgeDays) day\(coordinator.settings.captureHistoryMaxAgeDays == 1 ? "" : "s")",
+                    value: Binding(
+                        get: { coordinator.settings.captureHistoryMaxAgeDays },
+                        set: { val in
+                            coordinator.updateSettings { $0.captureHistoryMaxAgeDays = val }
+                            coordinator.applyCaptureHistoryLimits()
+                        }
+                    ),
+                    in: 1...30
+                )
+                .disabled(!coordinator.settings.captureHistoryEnabled)
+
+                HStack {
+                    Text(
+                        coordinator.recentCaptures.isEmpty
+                            ? "No captures stored"
+                            : "\(coordinator.recentCaptures.count) capture\(coordinator.recentCaptures.count == 1 ? "" : "s") stored on this Mac"
+                    )
+                    .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    Button("Clear History…", role: .destructive) {
+                        isConfirmingHistoryClear = true
+                    }
+                    .disabled(coordinator.recentCaptures.isEmpty)
+                    .confirmationDialog(
+                        "Delete all recent captures?",
+                        isPresented: $isConfirmingHistoryClear
+                    ) {
+                        Button("Delete \(coordinator.recentCaptures.count) Captures", role: .destructive) {
+                            coordinator.clearCaptureHistory()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Captures you already saved to a folder are not affected. This cannot be undone.")
                     }
                 }
             }

@@ -20,6 +20,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     public private(set) var recordingElapsedSeconds = 0
     public private(set) var statusBannerMessage: String?
     public private(set) var isScrollingCaptureActive = false
+    /// Metadata of the captures kept in the on-disk history, newest first. Pixels stay on disk.
+    public private(set) var recentCaptures: [CaptureHistoryEntry] = []
 
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
@@ -31,6 +33,9 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     private let permissionService: PermissionServiceProtocol
     private let settingsRepository: SettingsRepositoryProtocol
     private let scrollingCaptureEngine: ScrollingCaptureEngineProtocol?
+    private let historyStore: CaptureHistoryStoreProtocol?
+    @ObservationIgnored private var historyRegisteredIDs: Set<UUID> = []
+    @ObservationIgnored private var historyWorkTail: Task<Void, Never>?
 
     private let scrollingOverlayController = ScrollingCaptureOverlayController()
     private let selectionController = FreezeFrameSelectionController()
@@ -55,7 +60,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         permissionService: PermissionServiceProtocol,
         settingsRepository: SettingsRepositoryProtocol,
         scrollingCaptureEngine: ScrollingCaptureEngineProtocol? = nil,
-        videoPostProcessor: VideoPostProcessingServiceProtocol? = nil
+        videoPostProcessor: VideoPostProcessingServiceProtocol? = nil,
+        historyStore: CaptureHistoryStoreProtocol? = nil
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -64,6 +70,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         self.permissionService = permissionService
         self.settingsRepository = settingsRepository
         self.scrollingCaptureEngine = scrollingCaptureEngine
+        self.historyStore = historyStore
         self.settings = settingsRepository.loadSettings()
         self.postRecordingController = videoPostProcessor.map { PostRecordingExperienceController(service: $0) }
         super.init()
@@ -73,6 +80,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         }
         hk.registerDefaultShortcuts()
         self.hotkeyManager = hk
+
+        applyCaptureHistoryLimits()
 
         Task {
             await refreshSystemContext()
@@ -604,6 +613,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         ) { [weak self] editedArtifact, action in
             guard let self else { return }
             self.closeAnnotationWindow()
+            // The annotated version takes the place of its original in the history (no duplicates).
+            self.recordCaptureInHistory(editedArtifact, replacing: artifact.id)
 
             switch action {
             case .returnToPreviewMenu:
@@ -704,6 +715,107 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    // MARK: - Capture History
+    //
+    // Every new capture that reaches the post-capture flow is written to the history store.
+    // A capture is registered once per id, so re-presenting the same artifact (back from OCR,
+    // from a pin, or reopened from the menu) never duplicates it. When a capture comes back
+    // from the Annotation Studio, the annotated version REPLACES its original entry.
+
+    /// Reopens the floating preview card (with all its actions) for a capture from the history.
+    public func reopenRecentCapture(_ entry: CaptureHistoryEntry) {
+        onDismissMenuPopover?()
+        withRecentArtifact(entry) { coordinator, artifact in
+            coordinator.presentPostCaptureExperience(for: artifact, forceOverlay: true)
+        }
+    }
+
+    public func copyRecentCapture(_ entry: CaptureHistoryEntry) {
+        withRecentArtifact(entry) { coordinator, artifact in
+            try? coordinator.exportService.copyImageToClipboard(artifact)
+            coordinator.presentTransientStatus("Copied capture to clipboard")
+        }
+    }
+
+    public func saveRecentCapture(_ entry: CaptureHistoryEntry) {
+        onDismissMenuPopover?()
+        withRecentArtifact(entry) { coordinator, artifact in
+            coordinator.saveArtifactToConfiguredFolder(artifact, reveal: true)
+        }
+    }
+
+    public func editRecentCapture(_ entry: CaptureHistoryEntry) {
+        onDismissMenuPopover?()
+        withRecentArtifact(entry) { coordinator, artifact in
+            coordinator.openAnnotationStudio(for: artifact)
+        }
+    }
+
+    public func deleteRecentCapture(_ entry: CaptureHistoryEntry) {
+        recentCaptures.removeAll { $0.id == entry.id }
+        enqueueHistoryWork { $0.remove(id: entry.id) }
+    }
+
+    public func clearCaptureHistory() {
+        recentCaptures = []
+        enqueueHistoryWork { $0.removeAll() }
+    }
+
+    /// Prunes the history to the limits in Settings. Runs at launch and whenever the limits change.
+    public func applyCaptureHistoryLimits() {
+        let limits = settings.captureHistoryLimits
+        enqueueHistoryWork { $0.prune(limits: limits) }
+    }
+
+    /// Thumbnail file for lazy loading by the menu; nothing is decoded here.
+    public func recentCaptureThumbnailURL(for entry: CaptureHistoryEntry) -> URL? {
+        historyStore?.thumbnailFileURL(id: entry.id)
+    }
+
+    private func recordCaptureInHistory(_ artifact: CapturedArtifact, replacing replacedID: UUID? = nil) {
+        guard historyStore != nil, settings.captureHistoryEnabled else { return }
+        guard historyRegisteredIDs.insert(artifact.id).inserted else { return }
+        let limits = settings.captureHistoryLimits
+        enqueueHistoryWork { store in
+            _ = try? store.add(artifact, replacing: replacedID, limits: limits)
+        }
+    }
+
+    /// Runs store work off the main actor, strictly in order, then publishes the resulting entries.
+    private func enqueueHistoryWork(_ work: @escaping @Sendable (CaptureHistoryStoreProtocol) -> Void) {
+        guard let historyStore else { return }
+        let previous = historyWorkTail
+        historyWorkTail = Task { [weak self] in
+            await previous?.value
+            let entries = await Task.detached(priority: .utility) {
+                work(historyStore)
+                return historyStore.entries()
+            }.value
+            guard let self else { return }
+            self.historyRegisteredIDs.formUnion(entries.map(\.id))
+            self.recentCaptures = entries
+        }
+    }
+
+    private func withRecentArtifact(
+        _ entry: CaptureHistoryEntry,
+        perform: @escaping @MainActor (LakeshotCoordinator, CapturedArtifact) -> Void
+    ) {
+        guard let historyStore else { return }
+        Task { [weak self] in
+            let artifact = await Task.detached(priority: .userInitiated) {
+                historyStore.loadArtifact(id: entry.id)
+            }.value
+            guard let self else { return }
+            guard let artifact else {
+                self.presentTransientStatus("That capture is no longer available")
+                self.deleteRecentCapture(entry)
+                return
+            }
+            perform(self, artifact)
+        }
+    }
+
     // MARK: - Private Helpers
 
     private func handleGlobalHotkey(_ action: GlobalHotkeyAction) {
@@ -761,8 +873,9 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         }
     }
 
-    private func presentPostCaptureExperience(for artifact: CapturedArtifact) {
-        if !settings.showQuickAccessOverlay {
+    private func presentPostCaptureExperience(for artifact: CapturedArtifact, forceOverlay: Bool = false) {
+        recordCaptureInHistory(artifact)
+        if !settings.showQuickAccessOverlay && !forceOverlay {
             saveArtifactToConfiguredFolder(artifact, reveal: false)
             return
         }
