@@ -31,7 +31,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
 
-    private static let logger = Logger(subsystem: "com.mainlake.lakeshot", category: "Coordinator")
+    nonisolated private static let logger = Logger(subsystem: "com.mainlake.lakeshot", category: "Coordinator")
     private var errorPanel: NSPanel?
     private var errorDismissTask: Task<Void, Never>?
     private var captureUseCase: CaptureScreenUseCase
