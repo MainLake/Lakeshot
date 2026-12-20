@@ -17,17 +17,15 @@ private let kRecordedEffectOverlayTitle = "LakeshotRecordedEffectOverlay"
 public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
     private var activeStreams: [SCStream] = []
     private var micCaptureSession: AVCaptureSession?
-    private var activeWriters: [FinishableAssetWriter] = []
-    private var activeOutputURLs: [URL] = []
+    private var phase = RecordingPhase.idle
+    private var outputs: [(writer: FinishableAssetWriter, url: URL)] = []
     private var strongStreamOutputs: [NSObject] = []
     private var activeAudioMixMode: AudioTrackMixMode = .smartMixSingleTrack
-    private var pendingStreams: [SCStream] = []
-    private var pendingOutputURLs: [URL] = []
 
     public init() {}
 
     public var isRecording: Bool {
-        !activeStreams.isEmpty
+        phase == .recording
     }
 
     public func availableMicrophones() async -> [AudioInputDevice] {
@@ -51,7 +49,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         configuration: RecordingConfiguration,
         outputDirectoryURL: URL
     ) async throws {
-        guard activeStreams.isEmpty else { return }
+        guard phase.beginStart() else {
+            throw LakeshotError.encodingFailed(reason: "Recorder is busy.")
+        }
+        defer { if phase == .starting { phase = .idle } }
         guard CGPreflightScreenCaptureAccess() else {
             throw LakeshotError.screenPermissionDenied
         }
@@ -102,7 +103,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
 
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let timestamp = formatter.string(from: Date())
+        let timestamp = formatter.string(from: Date()) + " " + UUID().uuidString.prefix(8)
         let writerQueue = DispatchQueue(label: "com.mainlake.lakeshot.hardware.writer", qos: .userInteractive)
 
         let recordSystemAudio = configuration.systemAudioFilter != .muted
@@ -214,6 +215,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                     )
                 }
             }
+            phase = .recording
         } catch {
             // A failed start must not leave the microphone live or half-built outputs retained.
             await abandonFailedStart()
@@ -227,59 +229,47 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             mic.stopRunning()
             micCaptureSession = nil
         }
-        for stream in pendingStreams {
+        for stream in activeStreams {
             try? await stream.stopCapture()
         }
-        pendingStreams.removeAll()
-        for url in pendingOutputURLs {
-            try? FileManager.default.removeItem(at: url)
+        for output in outputs {
+            await output.writer.cancelWriting()
+            try? FileManager.default.removeItem(at: output.url)
         }
-        pendingOutputURLs.removeAll()
+        clearResources()
+    }
+
+    private func clearResources() {
         activeStreams.removeAll()
-        activeWriters.removeAll()
-        activeOutputURLs.removeAll()
+        outputs.removeAll()
         strongStreamOutputs.removeAll()
+        micCaptureSession = nil
     }
 
     public func stopRecording() async throws -> [URL] {
-        guard !activeStreams.isEmpty else {
+        guard phase.beginStop() else {
             throw LakeshotError.encodingFailed(reason: "No active recording session.")
         }
-
-        let streamsToStop = activeStreams
-        let writersToFinish = activeWriters
-        let urls = activeOutputURLs
-
-        activeStreams.removeAll()
-        activeWriters.removeAll()
-        activeOutputURLs.removeAll()
-        strongStreamOutputs.removeAll()
-        pendingStreams.removeAll()
-        pendingOutputURLs.removeAll()
-
-        for stream in streamsToStop {
-            try? await stream.stopCapture()
+        defer {
+            clearResources()
+            phase = .idle
         }
 
-        if let mic = micCaptureSession {
-            mic.stopRunning()
-            micCaptureSession = nil
+        micCaptureSession?.stopRunning()
+        for stream in activeStreams {
+            try? await stream.stopCapture()
         }
 
         // Finish every writer even if one fails, so a single empty window never corrupts the other files.
         var finishedURLs: [URL] = []
         var firstError: Error?
-        for (index, writer) in writersToFinish.enumerated() {
+        for (writer, url) in outputs {
             do {
                 try await writer.finishWriting()
-                if index < urls.count {
-                    finishedURLs.append(urls[index])
-                }
+                finishedURLs.append(url)
             } catch {
                 if firstError == nil { firstError = error }
-                if index < urls.count {
-                    try? FileManager.default.removeItem(at: urls[index])
-                }
+                try? FileManager.default.removeItem(at: url)
             }
         }
 
@@ -319,10 +309,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             filter = SCContentFilter(desktopIndependentWindow: singleWindow)
             sourcePointSize = singleWindow.frame.size
         } else {
-            filter = makeDisplayFilterWithAudioPolicy(
+            filter = try makeDisplayFilterWithAudioPolicy(
                 scDisplay: scDisplay,
                 content: content,
-                audioFilter: configuration.systemAudioFilter,
+                audioFilter: .muted,
                 ownBundleID: ownBundleID
             )
             if let cropRect, cropRect.width >= 32, cropRect.height >= 32 {
@@ -350,12 +340,11 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         streamConfig.queueDepth = 5
         streamConfig.showsCursor = configuration.includeCursor
         streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
-        streamConfig.capturesAudio = recordSystemAudio && (singleWindow == nil)
+        streamConfig.capturesAudio = configuration.systemAudioFilter == .entireSystem && singleWindow == nil
         streamConfig.excludesCurrentProcessAudio = true
         streamConfig.sampleRate = 48_000
         streamConfig.channelCount = 2
 
-        try? FileManager.default.removeItem(at: outputURL)
         let writer = try RealTimeAssetSampleWriter(
             outputURL: outputURL,
             containerFormat: configuration.containerFormat,
@@ -370,18 +359,18 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         )
 
         var launchedStreams: [SCStream] = []
-        pendingOutputURLs = [outputURL]
+        outputs.append((writer, outputURL))
 
         let videoStream = SCStream(filter: filter, configuration: streamConfig, delegate: nil)
         try videoStream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writerQueue)
-        if recordSystemAudio && singleWindow == nil {
+        if streamConfig.capturesAudio {
             try videoStream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writerQueue)
         }
         launchedStreams.append(videoStream)
 
-        // When recording an isolated single window, attach a dedicated audio stream respecting the user's System/Per-App audio choice
-        if recordSystemAudio && singleWindow != nil {
-            let audioFilter = makeDisplayFilterWithAudioPolicy(
+        // Keep application inclusion constraints off the video stream.
+        if recordSystemAudio && !streamConfig.capturesAudio {
+            let audioFilter = try makeDisplayFilterWithAudioPolicy(
                 scDisplay: scDisplay,
                 content: content,
                 audioFilter: configuration.systemAudioFilter,
@@ -406,14 +395,8 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         self.strongStreamOutputs.append(writer)
         for stream in launchedStreams {
             try await stream.startCapture()
-            pendingStreams.append(stream)
+            activeStreams.append(stream)
         }
-
-        self.activeStreams = launchedStreams
-        self.activeWriters = [writer]
-        self.activeOutputURLs = [outputURL]
-        pendingStreams.removeAll()
-        pendingOutputURLs.removeAll()
     }
 
     // MARK: - Simultaneous Multi-Window Studio & Separate ISO Session
@@ -445,8 +428,6 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             sessionDirectory = baseOutputDirectory
         }
 
-        var createdURLs: [URL] = []
-        var allWriters: [FinishableAssetWriter] = []
         var audioReceivers: [AudioSampleReceiver] = []
 
         let fileExt = configuration.containerFormat.fileExtension
@@ -459,7 +440,6 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                 ? "00 - Composed Studio Layout"
                 : "Lakeshot Studio Recording \(timestamp)"
             let composedURL = sessionDirectory.appendingPathComponent(composedName).appendingPathExtension(fileExt)
-            try? FileManager.default.removeItem(at: composedURL)
 
             let studioDims = configuration.resolveStudioCanvasDimensions(layout: layout)
             let canvasW = studioDims.width
@@ -480,8 +460,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                 queue: writerQueue
             )
             studioCompositor = compositor
-            createdURLs.append(composedURL)
-            allWriters.append(compositor)
+            outputs.append((compositor, composedURL))
             audioReceivers.append(compositor)
             strongStreamOutputs.append(compositor)
         }
@@ -503,7 +482,6 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                 let isoURL = sessionDirectory
                     .appendingPathComponent(String(format: "%02d - Window %d (%@)", index + 1, index + 1, appName))
                     .appendingPathExtension(fileExt)
-                try? FileManager.default.removeItem(at: isoURL)
 
                 let writer = try RealTimeAssetSampleWriter(
                     outputURL: isoURL,
@@ -518,8 +496,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                     queue: writerQueue
                 )
                 isoWriter = writer
-                createdURLs.append(isoURL)
-                allWriters.append(writer)
+                outputs.append((writer, isoURL))
                 audioReceivers.append(writer)
                 strongStreamOutputs.append(writer)
             }
@@ -548,7 +525,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
 
         // 3. Dedicated System / Per-App Audio Stream fanned out to all active writers
         if recordSystemAudio, !audioReceivers.isEmpty {
-            let audioFilter = makeDisplayFilterWithAudioPolicy(
+            let audioFilter = try makeDisplayFilterWithAudioPolicy(
                 scDisplay: scDisplay,
                 content: content,
                 audioFilter: configuration.systemAudioFilter,
@@ -573,17 +550,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             self.strongStreamOutputs.append(micMux)
         }
 
-        pendingOutputURLs = createdURLs
         for stream in launchedStreams {
             try await stream.startCapture()
-            pendingStreams.append(stream)
+            activeStreams.append(stream)
         }
-
-        self.activeStreams = launchedStreams
-        self.activeWriters = allWriters
-        self.activeOutputURLs = createdURLs
-        pendingStreams.removeAll()
-        pendingOutputURLs.removeAll()
     }
 
     // MARK: - Filter & Audio Stream Builders
@@ -593,30 +563,26 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         content: SCShareableContent,
         audioFilter: SystemAudioFilter,
         ownBundleID: String?
-    ) -> SCContentFilter {
-        // Exclude Lakeshot UI control panels while ALLOWING Lakeshot click-ripple & keystroke HUD overlay panels!
-        let excludedOwnUIWindows = content.windows.filter { win in
-            win.owningApplication?.bundleIdentifier == ownBundleID &&
-            win.title != kRecordedEffectOverlayTitle
-        }
-
+    ) throws -> SCContentFilter {
         switch audioFilter {
         case .specificApplication(let targetBundleID, _):
-            let excludedApps = content.applications.filter { app in
-                app.bundleIdentifier != targetBundleID
-            }
-            let allowedVisibleWindows = content.windows.filter { win in
-                !(win.owningApplication?.bundleIdentifier == ownBundleID && win.title != kRecordedEffectOverlayTitle)
-            }
-            return SCContentFilter(
-                display: scDisplay,
-                excludingApplications: excludedApps,
-                exceptingWindows: allowedVisibleWindows
-            )
-
+            let apps = try Self.audioApplications(content.applications, target: targetBundleID, id: \.bundleIdentifier)
+            // Exceptions invert membership, including windows belonging to other apps.
+            return SCContentFilter(display: scDisplay, including: apps, exceptingWindows: [])
         case .entireSystem, .muted:
-            return SCContentFilter(display: scDisplay, excludingWindows: excludedOwnUIWindows)
+            let panels = content.windows.filter {
+                $0.owningApplication?.bundleIdentifier == ownBundleID && $0.title != kRecordedEffectOverlayTitle
+            }
+            return SCContentFilter(display: scDisplay, excludingWindows: panels)
         }
+    }
+
+    static func audioApplications<App>(_ apps: [App], target: String, id: KeyPath<App, String>) throws -> [App] {
+        let matches = apps.filter { $0[keyPath: id] == target }
+        guard !target.isEmpty, !matches.isEmpty else {
+            throw LakeshotError.encodingFailed(reason: "Selected audio application is unavailable.")
+        }
+        return matches
     }
 
     private func makeAudioOnlyStream(
@@ -686,7 +652,38 @@ private struct RecordingDisplayContext: Sendable {
 
 // MARK: - Internal Protocols & Zero-Lock Writers (Strictly Serialized on writerQueue)
 
+/// Confined to the writer queue. Each source advances independently on the host clock.
+final class RecordingTimeline {
+    enum Track { case video, system, microphone }
+    private(set) var start: CMTime?
+    private(set) var last: [Track: CMTime] = [:]
+    private(set) var failed = false
+
+    func accepts(_ pts: CMTime, on track: Track) -> Bool {
+        guard !failed, pts.isNumeric else { return false }
+        if let start, pts < start { return false }
+        if track != .video && last[.video] == nil { return false }
+        if let previous = last[track], pts <= previous { return false }
+        return true
+    }
+
+    func begin(at pts: CMTime) {
+        start = pts
+    }
+
+    func record(_ success: Bool, at pts: CMTime, on track: Track) {
+        if success { last[track] = pts } else { failed = true }
+    }
+
+    func appendAudio(_ sample: CMSampleBuffer, to input: AVAssetWriterInput?, on track: Track) {
+        guard let input, CMSampleBufferDataIsReady(sample), CMSampleBufferGetNumSamples(sample) > 0,
+              accepts(sample.presentationTimeStamp, on: track), input.isReadyForMoreMediaData else { return }
+        record(input.append(sample), at: sample.presentationTimeStamp, on: track)
+    }
+}
+
 protocol FinishableAssetWriter: Sendable {
+    func cancelWriting() async
     func finishWriting() async throws
 }
 
@@ -768,7 +765,7 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
     private let queue: DispatchQueue
 
     private var latestFrames: [Int: CIImage] = [:]
-    private var hasStartedSession = false
+    private let timeline = RecordingTimeline()
     private var isFinishing = false
     private var lastComposedTimeSeconds: Double = -1
 
@@ -820,9 +817,10 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
 
         let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         vInput.expectsMediaDataInRealTime = true
-        if assetWriter.canAdd(vInput) {
-            assetWriter.add(vInput)
+        guard assetWriter.canAdd(vInput) else {
+            throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
         }
+        assetWriter.add(vInput)
         self.videoInput = vInput
 
         let sourceBufferAttrs: [String: Any] = [
@@ -847,7 +845,10 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
             let sysIn = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             sysIn.expectsMediaDataInRealTime = true
             sysIn.marksOutputTrackAsEnabled = true
-            if assetWriter.canAdd(sysIn) { assetWriter.add(sysIn) }
+            guard assetWriter.canAdd(sysIn) else {
+                throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
+            }
+            assetWriter.add(sysIn)
             self.systemAudioInput = sysIn
         } else {
             self.systemAudioInput = nil
@@ -857,7 +858,10 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
             let micIn = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             micIn.expectsMediaDataInRealTime = true
             micIn.marksOutputTrackAsEnabled = true
-            if assetWriter.canAdd(micIn) { assetWriter.add(micIn) }
+            guard assetWriter.canAdd(micIn) else {
+                throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
+            }
+            assetWriter.add(micIn)
             self.micAudioInput = micIn
         } else {
             self.micAudioInput = nil
@@ -890,9 +894,10 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
                 return
             }
 
-            if !hasStartedSession {
+            guard timeline.accepts(pts, on: .video), assetWriter.status == .writing else { return }
+            if timeline.start == nil {
                 assetWriter.startSession(atSourceTime: pts)
-                hasStartedSession = true
+                timeline.begin(at: pts)
             }
 
             guard videoInput.isReadyForMoreMediaData,
@@ -904,22 +909,29 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
 
             let composed = composeCurrentLayout()
             ciContext.render(composed, to: pixelBuffer)
-            if pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: pts) {
+            let appended = pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: pts)
+            timeline.record(appended, at: pts, on: .video)
+            if appended {
                 lastComposedTimeSeconds = ptsSeconds
             }
         }
     }
 
     func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard !isFinishing, hasStartedSession,
-              let systemAudioInput, systemAudioInput.isReadyForMoreMediaData else { return }
-        systemAudioInput.append(sampleBuffer)
+        guard !isFinishing else { return }
+        timeline.appendAudio(sampleBuffer, to: systemAudioInput, on: .system)
     }
 
     func appendMicrophoneAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard !isFinishing, hasStartedSession,
-              let micAudioInput, micAudioInput.isReadyForMoreMediaData else { return }
-        micAudioInput.append(sampleBuffer)
+        guard !isFinishing else { return }
+        timeline.appendAudio(sampleBuffer, to: micAudioInput, on: .microphone)
+    }
+
+    func cancelWriting() async {
+        queue.sync {
+            isFinishing = true
+            if assetWriter.status == .writing { assetWriter.cancelWriting() }
+        }
     }
 
     func finishWriting() async throws {
@@ -929,21 +941,24 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
                 self.latestFrames.removeAll()
                 self.ciContext.clearCaches()
 
-                guard self.hasStartedSession else {
-                    self.assetWriter.cancelWriting()
-                    continuation.resume(
-                        throwing: LakeshotError.encodingFailed(reason: "Multi-window recording stopped before first frame.")
-                    )
+                guard !self.timeline.failed, self.timeline.last[.video] != nil,
+                      self.assetWriter.status == .writing else {
+                    let reason = self.timeline.failed ? "Recording sample append failed." : "No video frames written."
+                    let error = self.assetWriter.error ?? LakeshotError.encodingFailed(reason: reason)
+                    if self.assetWriter.status == .writing { self.assetWriter.cancelWriting() }
+                    continuation.resume(throwing: error)
                     return
                 }
 
+                // Close every attached input, even if a silent source never delivered a sample.
                 self.videoInput.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.micAudioInput?.markAsFinished()
 
                 self.assetWriter.finishWriting {
-                    if let err = self.assetWriter.error {
-                        continuation.resume(throwing: err)
+                    if self.assetWriter.status != .completed {
+                        continuation.resume(throwing: self.assetWriter.error
+                            ?? LakeshotError.encodingFailed(reason: "Recording did not finish."))
                     } else {
                         continuation.resume(returning: ())
                     }
@@ -1009,7 +1024,7 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
     private let micAudioInput: AVAssetWriterInput?
     private let queue: DispatchQueue
 
-    private var hasStartedSession = false
+    private let timeline = RecordingTimeline()
     private var isFinishing = false
 
     init(
@@ -1044,9 +1059,10 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
 
         let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         vInput.expectsMediaDataInRealTime = true
-        if assetWriter.canAdd(vInput) {
-            assetWriter.add(vInput)
+        guard assetWriter.canAdd(vInput) else {
+            throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
         }
+        assetWriter.add(vInput)
         self.videoInput = vInput
 
         let audioSettings: [String: Any] = [
@@ -1060,9 +1076,10 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
             let sysInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             sysInput.expectsMediaDataInRealTime = true
             sysInput.marksOutputTrackAsEnabled = true
-            if assetWriter.canAdd(sysInput) {
-                assetWriter.add(sysInput)
+            guard assetWriter.canAdd(sysInput) else {
+                throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
             }
+            assetWriter.add(sysInput)
             self.systemAudioInput = sysInput
         } else {
             self.systemAudioInput = nil
@@ -1072,9 +1089,10 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
             let mInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
             mInput.expectsMediaDataInRealTime = true
             mInput.marksOutputTrackAsEnabled = true
-            if assetWriter.canAdd(mInput) {
-                assetWriter.add(mInput)
+            guard assetWriter.canAdd(mInput) else {
+                throw LakeshotError.encodingFailed(reason: "Cannot attach recording input.")
             }
+            assetWriter.add(mInput)
             self.micAudioInput = mInput
         } else {
             self.micAudioInput = nil
@@ -1107,35 +1125,31 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
                   Self.isCompleteScreenFrame(sampleBuffer) else { return }
 
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-            if !hasStartedSession {
+            guard timeline.accepts(pts, on: .video), assetWriter.status == .writing else { return }
+            if timeline.start == nil {
                 assetWriter.startSession(atSourceTime: pts)
-                hasStartedSession = true
+                timeline.begin(at: pts)
             }
             if videoInput.isReadyForMoreMediaData {
-                videoInput.append(sampleBuffer)
+                timeline.record(videoInput.append(sampleBuffer), at: pts, on: .video)
             }
         }
     }
 
     func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
-        autoreleasepool {
-            guard !isFinishing,
-                  hasStartedSession,
-                  CMSampleBufferDataIsReady(sampleBuffer),
-                  let systemAudioInput,
-                  systemAudioInput.isReadyForMoreMediaData else { return }
-            systemAudioInput.append(sampleBuffer)
-        }
+        guard !isFinishing else { return }
+        timeline.appendAudio(sampleBuffer, to: systemAudioInput, on: .system)
     }
 
     func appendMicrophoneAudio(_ sampleBuffer: CMSampleBuffer) {
-        autoreleasepool {
-            guard !isFinishing,
-                  hasStartedSession,
-                  CMSampleBufferDataIsReady(sampleBuffer),
-                  let micAudioInput,
-                  micAudioInput.isReadyForMoreMediaData else { return }
-            micAudioInput.append(sampleBuffer)
+        guard !isFinishing else { return }
+        timeline.appendAudio(sampleBuffer, to: micAudioInput, on: .microphone)
+    }
+
+    func cancelWriting() async {
+        queue.sync {
+            isFinishing = true
+            if assetWriter.status == .writing { assetWriter.cancelWriting() }
         }
     }
 
@@ -1143,21 +1157,24 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 self.isFinishing = true
-                guard self.hasStartedSession else {
-                    self.assetWriter.cancelWriting()
-                    continuation.resume(
-                        throwing: LakeshotError.encodingFailed(reason: "Recording stopped before first frame arrived.")
-                    )
+                guard !self.timeline.failed, self.timeline.last[.video] != nil,
+                      self.assetWriter.status == .writing else {
+                    let reason = self.timeline.failed ? "Recording sample append failed." : "No video frames written."
+                    let error = self.assetWriter.error ?? LakeshotError.encodingFailed(reason: reason)
+                    if self.assetWriter.status == .writing { self.assetWriter.cancelWriting() }
+                    continuation.resume(throwing: error)
                     return
                 }
 
+                // Close every attached input, even if a silent source never delivered a sample.
                 self.videoInput.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.micAudioInput?.markAsFinished()
 
                 self.assetWriter.finishWriting {
-                    if let error = self.assetWriter.error {
-                        continuation.resume(throwing: error)
+                    if self.assetWriter.status != .completed {
+                        continuation.resume(throwing: self.assetWriter.error
+                            ?? LakeshotError.encodingFailed(reason: "Recording did not finish."))
                     } else {
                         continuation.resume(returning: ())
                     }

@@ -15,7 +15,8 @@ public final class LakeshotCoordinator {
     public private(set) var permissionStatus = PermissionStatus(screenCaptureGranted: false, microphoneGranted: false)
     public private(set) var availableMicrophones: [AudioInputDevice] = []
     public private(set) var runningApplications: [CapturableApplication] = []
-    public private(set) var isRecordingVideo = false
+    private var recordingPhase = RecordingPhase.idle
+    public var isRecordingVideo: Bool { recordingPhase == .recording }
     public private(set) var recordingElapsedSeconds = 0
     public private(set) var statusBannerMessage: String?
 
@@ -194,6 +195,7 @@ public final class LakeshotCoordinator {
             stopActiveRecording()
             return
         }
+        guard recordingPhase == .idle else { return }
         onDismissMenuPopover?()
         beginRecordingSession(target: .fullDisplay)
     }
@@ -203,6 +205,7 @@ public final class LakeshotCoordinator {
             stopActiveRecording()
             return
         }
+        guard recordingPhase == .idle else { return }
         onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
@@ -239,11 +242,13 @@ public final class LakeshotCoordinator {
             stopActiveRecording()
             return
         }
+        guard recordingPhase == .idle else { return }
         onDismissMenuPopover?()
         presentWindowStudioPicker(intent: .videoRecording)
     }
 
     private func beginRecordingSession(target: RecordingTarget) {
+        guard recordingPhase.beginStart() else { return }
         Task {
             do {
                 if settings.recording.showKeystrokeHUD && !permissionStatus.accessibilityGranted {
@@ -263,13 +268,15 @@ public final class LakeshotCoordinator {
                     outputDirectoryURL: folderURL
                 )
 
-                isRecordingVideo = true
+                recordingPhase = .recording
                 recordingElapsedSeconds = 0
                 startRecordingTimer()
             } catch LakeshotError.screenPermissionDenied {
+                recordingPhase = .idle
                 recordingEffectsController.stopEffects()
                 openOnboardingWindow()
             } catch {
+                recordingPhase = .idle
                 recordingEffectsController.stopEffects()
                 presentTransientStatus(error.localizedDescription)
             }
@@ -277,6 +284,7 @@ public final class LakeshotCoordinator {
     }
 
     public func stopActiveRecording() {
+        guard recordingPhase.beginStop() else { return }
         onDismissMenuPopover?()
         recordingTimerTask?.cancel()
         recordingTimerTask = nil
@@ -285,7 +293,7 @@ public final class LakeshotCoordinator {
         Task {
             do {
                 let savedURLs = try await recordingEngine.stopRecording()
-                isRecordingVideo = false
+                recordingPhase = .idle
                 if let firstURL = savedURLs.first {
                     if savedURLs.count > 1 {
                         presentTransientStatus("Saved \(savedURLs.count) video files in Finder")
@@ -295,7 +303,7 @@ public final class LakeshotCoordinator {
                     NSWorkspace.shared.activateFileViewerSelecting(savedURLs)
                 }
             } catch {
-                isRecordingVideo = false
+                recordingPhase = .idle
                 presentTransientStatus(error.localizedDescription)
             }
         }

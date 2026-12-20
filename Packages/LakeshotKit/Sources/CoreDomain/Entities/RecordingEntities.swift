@@ -349,3 +349,20 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
         return clamped - (clamped % 2)
     }
 }
+
+/// Reserve each transition synchronously before scheduling work or suspending.
+package enum RecordingPhase: Sendable {
+    case idle, starting, recording, stopping
+
+    package mutating func beginStart() -> Bool {
+        guard self == .idle else { return false }
+        self = .starting
+        return true
+    }
+
+    package mutating func beginStop() -> Bool {
+        guard self == .recording else { return false }
+        self = .stopping
+        return true
+    }
+}
