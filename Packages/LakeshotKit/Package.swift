@@ -59,6 +59,10 @@ let package = Package(
                 "MediaEncoding",
                 "LakeshotUI"
             ]
+        ),
+        .testTarget(
+            name: "CaptureEngineTests",
+            dependencies: ["CaptureEngine"]
         )
     ]
 )

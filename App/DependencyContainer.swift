@@ -29,7 +29,8 @@ final class DependencyContainer {
             recordingEngine: recordingEngine,
             exportService: exportService,
             permissionService: permissionService,
-            settingsRepository: settingsRepository
+            settingsRepository: settingsRepository,
+            scrollingCaptureEngine: ScreenCaptureKitScrollingEngine()
         )
     }
 }
