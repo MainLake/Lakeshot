@@ -50,6 +50,26 @@ public struct AnnotationCanvasMapping: Sendable, Equatable {
 public struct AnnotationRenderer: Sendable {
     public init() {}
 
+    // Lazy, shared and thread-safe. The Metal-backed context retains its device.
+    private static let ciContext: CIContext = {
+        let options: [CIContextOption: Any] = [.cacheIntermediates: false]
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: options)
+        }
+        return CIContext(options: options)
+    }()
+
+    // Keep the crop mapping and existing redactions stable until the gesture commits.
+    func dragBackground(baseImage: CGImage, items: [AnnotationItem], moving: AnnotationItem,
+                        backdrop: CanvasBackdropStyle, committed: CGImage) -> CGImage {
+        switch moving.tool {
+        case .crop, .blur, .pixelate, .smartErase:
+            return committed
+        default:
+            return render(baseImage: baseImage, items: items.filter { $0.id != moving.id }, backdrop: backdrop)
+        }
+    }
+
     /// Describes where the source image ends up inside the image `render` produces for the same inputs.
     public func canvasMapping(
         baseWidth: Int,
@@ -117,16 +137,6 @@ public struct AnnotationRenderer: Sendable {
         let height = baseImage.height
         let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
 
-        let metalDevice = MTLCreateSystemDefaultDevice()
-        let ciContext: CIContext = if let metalDevice {
-            CIContext(mtlDevice: metalDevice, options: [.cacheIntermediates: false])
-        } else {
-            CIContext(options: [.cacheIntermediates: false])
-        }
-        defer {
-            ciContext.clearCaches()
-        }
-
         var workingImage = baseImage
 
         // Pass 1: GPU privacy filters (Blur, Pixelate)
@@ -154,7 +164,7 @@ public struct AnnotationRenderer: Sendable {
                 let croppedPatch = filteredFull.cropped(to: rect)
                 ciBase = croppedPatch.composited(over: ciBase)
             }
-            if let rendered = ciContext.createCGImage(ciBase, from: fullBounds) {
+            if let rendered = Self.ciContext.createCGImage(ciBase, from: fullBounds) {
                 workingImage = rendered
             }
         }
