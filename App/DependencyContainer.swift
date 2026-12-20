@@ -16,6 +16,7 @@ final class DependencyContainer {
         let exportService = MacClipboardAndExportService()
         let captureEngine = ScreenCaptureKitEngine()
         let recordingEngine = HardwareScreenRecorder()
+        let videoPostProcessor = VideoPostProcessor()
 
         let captureUseCase = CaptureScreenUseCase(
             captureEngine: captureEngine,
@@ -29,7 +30,8 @@ final class DependencyContainer {
             recordingEngine: recordingEngine,
             exportService: exportService,
             permissionService: permissionService,
-            settingsRepository: settingsRepository
+            settingsRepository: settingsRepository,
+            videoPostProcessor: videoPostProcessor
         )
     }
 }

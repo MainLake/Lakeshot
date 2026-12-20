@@ -33,6 +33,7 @@ public final class LakeshotCoordinator {
     private let quickOverlayController = QuickAccessOverlayController()
     private let pinnedManager = PinnedScreenshotManager()
     private let recordingEffectsController = RecordingVisualEffectsController()
+    private let postRecordingController: PostRecordingExperienceController?
     private var hotkeyManager: GlobalHotkeyManager?
 
     private var windowPickerWindow: NSWindow?
@@ -48,7 +49,8 @@ public final class LakeshotCoordinator {
         recordingEngine: ScreenRecordingEngineProtocol,
         exportService: ClipboardAndExportServiceProtocol,
         permissionService: PermissionServiceProtocol,
-        settingsRepository: SettingsRepositoryProtocol
+        settingsRepository: SettingsRepositoryProtocol,
+        videoPostProcessor: VideoPostProcessingServiceProtocol? = nil
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -57,6 +59,7 @@ public final class LakeshotCoordinator {
         self.permissionService = permissionService
         self.settingsRepository = settingsRepository
         self.settings = settingsRepository.loadSettings()
+        self.postRecordingController = videoPostProcessor.map { PostRecordingExperienceController(service: $0) }
 
         let hk = GlobalHotkeyManager { [weak self] action in
             self?.handleGlobalHotkey(action)
@@ -286,7 +289,18 @@ public final class LakeshotCoordinator {
             do {
                 let savedURLs = try await recordingEngine.stopRecording()
                 isRecordingVideo = false
-                if let firstURL = savedURLs.first {
+                if savedURLs.count == 1,
+                   let recordingURL = savedURLs.first,
+                   let postRecordingController,
+                   settings.showQuickAccessOverlay {
+                    // Single file: floating recording card (Reveal in Finder, Copy file, Trim, Export GIF).
+                    presentTransientStatus("Saved recording: \(recordingURL.lastPathComponent)")
+                    postRecordingController.presentCard(
+                        for: recordingURL,
+                        corner: settings.previewCorner,
+                        durationSeconds: settings.quickOverlayDurationSeconds
+                    )
+                } else if let firstURL = savedURLs.first {
                     if savedURLs.count > 1 {
                         presentTransientStatus("Saved \(savedURLs.count) video files in Finder")
                     } else {
