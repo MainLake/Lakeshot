@@ -178,7 +178,9 @@ public enum HardwareVideoCodec: String, Sendable, CaseIterable, Codable {
 /// Target scope for a screen recording session.
 public enum RecordingTarget: Sendable, Equatable {
     case fullDisplay
-    case area(CGRect)
+    /// `rect` is in points relative to the top-left of the display identified by `displayID`
+    /// (nil = the display under the pointer when recording starts).
+    case area(CGRect, displayID: UInt32? = nil)
     case singleWindow(UInt32)
     case multipleWindows(
         windowIDs: [UInt32],

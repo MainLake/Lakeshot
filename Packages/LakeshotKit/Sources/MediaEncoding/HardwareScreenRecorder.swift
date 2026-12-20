@@ -20,6 +20,9 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
     private var activeWriters: [FinishableAssetWriter] = []
     private var activeOutputURLs: [URL] = []
     private var strongStreamOutputs: [NSObject] = []
+    private var activeAudioMixMode: AudioTrackMixMode = .smartMixSingleTrack
+    private var pendingStreams: [SCStream] = []
+    private var pendingOutputURLs: [URL] = []
 
     public init() {}
 
@@ -55,13 +58,46 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
 
         try FileManager.default.createDirectory(at: outputDirectoryURL, withIntermediateDirectories: true)
 
-        let scaleFactor = await MainActor.run {
-            NSScreen.main?.backingScaleFactor ?? 2.0
+        // Snapshot which display the pointer is on and every display's backing scale, so recordings
+        // target the display the user is actually working on instead of always the first one.
+        let displayContext = await MainActor.run { () -> RecordingDisplayContext in
+            var scales: [CGDirectDisplayID: CGFloat] = [:]
+            var pointerDisplayID: CGDirectDisplayID?
+            let pointer = NSEvent.mouseLocation
+            for screen in NSScreen.screens {
+                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                    continue
+                }
+                let id = CGDirectDisplayID(number.uint32Value)
+                scales[id] = screen.backingScaleFactor
+                if pointerDisplayID == nil, NSMouseInRect(pointer, screen.frame, false) {
+                    pointerDisplayID = id
+                }
+            }
+            return RecordingDisplayContext(
+                pointerDisplayID: pointerDisplayID,
+                scales: scales,
+                fallbackScale: NSScreen.main?.backingScaleFactor ?? 2.0
+            )
         }
 
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        guard let scDisplay = content.displays.first else {
+        guard !content.displays.isEmpty else {
             throw LakeshotError.noDisplayAvailable
+        }
+
+        func resolveDisplay(preferredID: CGDirectDisplayID?) throws -> (SCDisplay, CGFloat) {
+            let match = preferredID.flatMap { id in content.displays.first(where: { $0.displayID == id }) }
+            guard let display = match ?? content.displays.first else {
+                throw LakeshotError.noDisplayAvailable
+            }
+            return (display, displayContext.scales[display.displayID] ?? displayContext.fallbackScale)
+        }
+
+        func resolveDisplay(containing window: SCWindow) throws -> (SCDisplay, CGFloat) {
+            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            let hostID = content.displays.first(where: { $0.frame.contains(center) })?.displayID
+            return try resolveDisplay(preferredID: hostID ?? displayContext.pointerDisplayID)
         }
 
         let formatter = DateFormatter()
@@ -73,78 +109,19 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         let recordMic = configuration.captureMicrophone && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
         let fileExt = configuration.containerFormat.fileExtension
+        activeAudioMixMode = configuration.audioMixMode
 
-        switch target {
-        case .fullDisplay:
-            let outputURL = outputDirectoryURL
-                .appendingPathComponent("Lakeshot Recording \(timestamp)")
-                .appendingPathExtension(fileExt)
-            try await startSingleStreamSession(
-                scDisplay: scDisplay,
-                cropRect: nil,
-                singleWindow: nil,
-                content: content,
-                scaleFactor: scaleFactor,
-                configuration: configuration,
-                recordSystemAudio: recordSystemAudio,
-                recordMic: recordMic,
-                outputURL: outputURL,
-                writerQueue: writerQueue
-            )
-
-        case .area(let cropRect):
-            let outputURL = outputDirectoryURL
-                .appendingPathComponent("Lakeshot Area Recording \(timestamp)")
-                .appendingPathExtension(fileExt)
-            try await startSingleStreamSession(
-                scDisplay: scDisplay,
-                cropRect: cropRect,
-                singleWindow: nil,
-                content: content,
-                scaleFactor: scaleFactor,
-                configuration: configuration,
-                recordSystemAudio: recordSystemAudio,
-                recordMic: recordMic,
-                outputURL: outputURL,
-                writerQueue: writerQueue
-            )
-
-        case .singleWindow(let windowID):
-            guard let targetWindow = content.windows.first(where: { $0.windowID == windowID }) else {
-                throw LakeshotError.windowNotFound
-            }
-            let appLabel = sanitizeFilename(targetWindow.owningApplication?.applicationName ?? "Window")
-            let outputURL = outputDirectoryURL
-                .appendingPathComponent("Lakeshot \(appLabel) \(timestamp)")
-                .appendingPathExtension(fileExt)
-            try await startSingleStreamSession(
-                scDisplay: scDisplay,
-                cropRect: nil,
-                singleWindow: targetWindow,
-                content: content,
-                scaleFactor: scaleFactor,
-                configuration: configuration,
-                recordSystemAudio: recordSystemAudio,
-                recordMic: recordMic,
-                outputURL: outputURL,
-                writerQueue: writerQueue
-            )
-
-        case .multipleWindows(let windowIDs, let layout, let outputMode):
-            let orderedWindows: [SCWindow] = windowIDs.compactMap { id in
-                content.windows.first(where: { $0.windowID == id })
-            }
-            guard !orderedWindows.isEmpty else {
-                throw LakeshotError.windowNotFound
-            }
-            if orderedWindows.count == 1, let onlyWin = orderedWindows.first {
+        do {
+            switch target {
+            case .fullDisplay:
+                let (scDisplay, scaleFactor) = try resolveDisplay(preferredID: displayContext.pointerDisplayID)
                 let outputURL = outputDirectoryURL
-                    .appendingPathComponent("Lakeshot Window \(timestamp)")
+                    .appendingPathComponent("Lakeshot Recording \(timestamp)")
                     .appendingPathExtension(fileExt)
                 try await startSingleStreamSession(
                     scDisplay: scDisplay,
                     cropRect: nil,
-                    singleWindow: onlyWin,
+                    singleWindow: nil,
                     content: content,
                     scaleFactor: scaleFactor,
                     configuration: configuration,
@@ -153,23 +130,115 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                     outputURL: outputURL,
                     writerQueue: writerQueue
                 )
-            } else {
-                try await startMultiWindowSession(
-                    windows: orderedWindows,
-                    layout: layout,
-                    outputMode: outputMode,
+
+            case .area(let cropRect, let areaDisplayID):
+                let (scDisplay, scaleFactor) = try resolveDisplay(
+                    preferredID: areaDisplayID ?? displayContext.pointerDisplayID
+                )
+                let outputURL = outputDirectoryURL
+                    .appendingPathComponent("Lakeshot Area Recording \(timestamp)")
+                    .appendingPathExtension(fileExt)
+                try await startSingleStreamSession(
                     scDisplay: scDisplay,
+                    cropRect: cropRect,
+                    singleWindow: nil,
                     content: content,
                     scaleFactor: scaleFactor,
                     configuration: configuration,
                     recordSystemAudio: recordSystemAudio,
                     recordMic: recordMic,
-                    baseOutputDirectory: outputDirectoryURL,
-                    timestamp: timestamp,
+                    outputURL: outputURL,
                     writerQueue: writerQueue
                 )
+
+            case .singleWindow(let windowID):
+                guard let targetWindow = content.windows.first(where: { $0.windowID == windowID }) else {
+                    throw LakeshotError.windowNotFound
+                }
+                let (scDisplay, scaleFactor) = try resolveDisplay(containing: targetWindow)
+                let appLabel = sanitizeFilename(targetWindow.owningApplication?.applicationName ?? "Window")
+                let outputURL = outputDirectoryURL
+                    .appendingPathComponent("Lakeshot \(appLabel) \(timestamp)")
+                    .appendingPathExtension(fileExt)
+                try await startSingleStreamSession(
+                    scDisplay: scDisplay,
+                    cropRect: nil,
+                    singleWindow: targetWindow,
+                    content: content,
+                    scaleFactor: scaleFactor,
+                    configuration: configuration,
+                    recordSystemAudio: recordSystemAudio,
+                    recordMic: recordMic,
+                    outputURL: outputURL,
+                    writerQueue: writerQueue
+                )
+
+            case .multipleWindows(let windowIDs, let layout, let outputMode):
+                let orderedWindows: [SCWindow] = windowIDs.compactMap { id in
+                    content.windows.first(where: { $0.windowID == id })
+                }
+                guard let firstWindow = orderedWindows.first else {
+                    throw LakeshotError.windowNotFound
+                }
+                let (scDisplay, scaleFactor) = try resolveDisplay(containing: firstWindow)
+                if orderedWindows.count == 1, let onlyWin = orderedWindows.first {
+                    let outputURL = outputDirectoryURL
+                        .appendingPathComponent("Lakeshot Window \(timestamp)")
+                        .appendingPathExtension(fileExt)
+                    try await startSingleStreamSession(
+                        scDisplay: scDisplay,
+                        cropRect: nil,
+                        singleWindow: onlyWin,
+                        content: content,
+                        scaleFactor: scaleFactor,
+                        configuration: configuration,
+                        recordSystemAudio: recordSystemAudio,
+                        recordMic: recordMic,
+                        outputURL: outputURL,
+                        writerQueue: writerQueue
+                    )
+                } else {
+                    try await startMultiWindowSession(
+                        windows: orderedWindows,
+                        layout: layout,
+                        outputMode: outputMode,
+                        scDisplay: scDisplay,
+                        content: content,
+                        scaleFactor: scaleFactor,
+                        configuration: configuration,
+                        recordSystemAudio: recordSystemAudio,
+                        recordMic: recordMic,
+                        baseOutputDirectory: outputDirectoryURL,
+                        timestamp: timestamp,
+                        writerQueue: writerQueue
+                    )
+                }
             }
+        } catch {
+            // A failed start must not leave the microphone live or half-built outputs retained.
+            await abandonFailedStart()
+            throw error
         }
+    }
+
+    /// Releases everything a start attempt created before it failed.
+    private func abandonFailedStart() async {
+        if let mic = micCaptureSession {
+            mic.stopRunning()
+            micCaptureSession = nil
+        }
+        for stream in pendingStreams {
+            try? await stream.stopCapture()
+        }
+        pendingStreams.removeAll()
+        for url in pendingOutputURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        pendingOutputURLs.removeAll()
+        activeStreams.removeAll()
+        activeWriters.removeAll()
+        activeOutputURLs.removeAll()
+        strongStreamOutputs.removeAll()
     }
 
     public func stopRecording() async throws -> [URL] {
@@ -185,6 +254,8 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         activeWriters.removeAll()
         activeOutputURLs.removeAll()
         strongStreamOutputs.removeAll()
+        pendingStreams.removeAll()
+        pendingOutputURLs.removeAll()
 
         for stream in streamsToStop {
             try? await stream.stopCapture()
@@ -195,11 +266,35 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             micCaptureSession = nil
         }
 
-        for writer in writersToFinish {
-            try await writer.finishWriting()
+        // Finish every writer even if one fails, so a single empty window never corrupts the other files.
+        var finishedURLs: [URL] = []
+        var firstError: Error?
+        for (index, writer) in writersToFinish.enumerated() {
+            do {
+                try await writer.finishWriting()
+                if index < urls.count {
+                    finishedURLs.append(urls[index])
+                }
+            } catch {
+                if firstError == nil { firstError = error }
+                if index < urls.count {
+                    try? FileManager.default.removeItem(at: urls[index])
+                }
+            }
         }
 
-        return urls
+        if finishedURLs.isEmpty, let firstError {
+            throw firstError
+        }
+
+        // Smart Mix: fold the separate system + microphone tracks into one ready-to-play track.
+        if activeAudioMixMode == .smartMixSingleTrack {
+            for url in finishedURLs {
+                try? await AudioTrackMixdown.mixToSingleTrack(fileAt: url)
+            }
+        }
+
+        return finishedURLs
     }
 
     // MARK: - Single Stream Session (Fullscreen, Area, or Single Window)
@@ -275,6 +370,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         )
 
         var launchedStreams: [SCStream] = []
+        pendingOutputURLs = [outputURL]
 
         let videoStream = SCStream(filter: filter, configuration: streamConfig, delegate: nil)
         try videoStream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writerQueue)
@@ -307,14 +403,17 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             self.strongStreamOutputs.append(micMux)
         }
 
+        self.strongStreamOutputs.append(writer)
         for stream in launchedStreams {
             try await stream.startCapture()
+            pendingStreams.append(stream)
         }
 
         self.activeStreams = launchedStreams
         self.activeWriters = [writer]
         self.activeOutputURLs = [outputURL]
-        self.strongStreamOutputs.append(writer)
+        pendingStreams.removeAll()
+        pendingOutputURLs.removeAll()
     }
 
     // MARK: - Simultaneous Multi-Window Studio & Separate ISO Session
@@ -474,13 +573,17 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             self.strongStreamOutputs.append(micMux)
         }
 
+        pendingOutputURLs = createdURLs
         for stream in launchedStreams {
             try await stream.startCapture()
+            pendingStreams.append(stream)
         }
 
         self.activeStreams = launchedStreams
         self.activeWriters = allWriters
         self.activeOutputURLs = createdURLs
+        pendingStreams.removeAll()
+        pendingOutputURLs.removeAll()
     }
 
     // MARK: - Filter & Audio Stream Builders
@@ -572,6 +675,13 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         return raw.components(separatedBy: invalid).joined(separator: "-")
     }
+}
+
+/// Display facts captured on the main actor right before a recording starts.
+private struct RecordingDisplayContext: Sendable {
+    let pointerDisplayID: CGDirectDisplayID?
+    let scales: [CGDirectDisplayID: CGFloat]
+    let fallbackScale: CGFloat
 }
 
 // MARK: - Internal Protocols & Zero-Lock Writers (Strictly Serialized on writerQueue)

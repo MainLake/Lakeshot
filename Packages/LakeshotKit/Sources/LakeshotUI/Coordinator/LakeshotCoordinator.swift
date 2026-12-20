@@ -213,7 +213,7 @@ public final class LakeshotCoordinator {
                     guard let self else { return }
                     switch result {
                     case .area(let rect):
-                        self.beginRecordingSession(target: .area(rect))
+                        self.beginRecordingSession(target: .area(rect, displayID: snapshot.displayID))
                     case .singleWindow(let winID):
                         self.beginRecordingSession(target: .singleWindow(winID))
                     case .multipleWindows(let winIDs):

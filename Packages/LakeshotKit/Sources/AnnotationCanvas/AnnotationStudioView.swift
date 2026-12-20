@@ -22,6 +22,8 @@ public struct AnnotationStudioView: View {
     @State private var customTextInput: String = "Important"
     @State private var selectedEmoji: String = "🔥"
     @State private var renderedPreview: CGImage
+    /// Mapping frozen for the duration of one drag so the gesture stays stable while the preview re-renders.
+    @State private var gestureMapping: AnnotationCanvasMapping?
 
     private let renderer = AnnotationRenderer()
     private let colorPalette: [RGBAColor] = [.coralRed, .lakeBlue, .emerald, .amber, .inkBlack, .pureWhite]
@@ -78,8 +80,7 @@ public struct AnnotationStudioView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .shadow(color: .black.opacity(0.45), radius: 22, x: 0, y: 12)
 
-                        if backdropStyle == .none,
-                           let selID = selectedItemID,
+                        if let selID = selectedItemID,
                            let selItem = items.first(where: { $0.id == selID }) {
                             selectionHighlightOverlay(item: selItem, canvasSize: fittedSize)
                                 .frame(width: fittedSize.width, height: fittedSize.height)
@@ -149,6 +150,7 @@ public struct AnnotationStudioView: View {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                 }
                 .disabled(items.isEmpty)
+                .keyboardShortcut("z", modifiers: .command)
 
                 Button {
                     redo()
@@ -156,6 +158,7 @@ public struct AnnotationStudioView: View {
                     Label("Redo", systemImage: "arrow.uturn.forward")
                 }
                 .disabled(redoStack.isEmpty)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
 
                 if !items.isEmpty {
                     Button(role: .destructive) {
@@ -259,6 +262,7 @@ public struct AnnotationStudioView: View {
                     Label("Delete Selected Layer", systemImage: "trash")
                 }
                 .controlSize(.small)
+                .keyboardShortcut(.delete, modifiers: [])
             }
 
             Spacer()
@@ -332,8 +336,14 @@ public struct AnnotationStudioView: View {
     private func canvasGesture(canvasSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                let startNorm = normalize(point: value.startLocation, in: canvasSize)
-                let currentNorm = normalize(point: value.location, in: canvasSize)
+                // The preview shows the image after crop and backdrop, but items live in source-image
+                // coordinates, so convert what the pointer touches back to the source image.
+                let mapping = gestureMapping ?? currentMapping
+                if gestureMapping == nil {
+                    gestureMapping = mapping
+                }
+                let startNorm = mapping.toSource(normalize(point: value.startLocation, in: canvasSize))
+                let currentNorm = mapping.toSource(normalize(point: value.location, in: canvasSize))
 
                 // Direct Drag-to-Move on any existing Text / Emoji / Step badge (or any item in Move mode)!
                 if lastDragNormalized == nil && activeDraft == nil {
@@ -390,6 +400,7 @@ public struct AnnotationStudioView: View {
                 }
             }
             .onEnded { _ in
+                gestureMapping = nil
                 if isDraggingExistingItem || selectedTool == .selectMove {
                     isDraggingExistingItem = false
                     lastDragNormalized = nil
@@ -445,12 +456,15 @@ public struct AnnotationStudioView: View {
 
     @ViewBuilder
     private func selectionHighlightOverlay(item: AnnotationItem, canvasSize: CGSize) -> some View {
+        let mapping = gestureMapping ?? currentMapping
         let box = item.boundingRect
+        let topLeft = mapping.toOutput(CGPoint(x: box.minX, y: box.minY))
+        let bottomRight = mapping.toOutput(CGPoint(x: box.maxX, y: box.maxY))
         let rect = CGRect(
-            x: box.minX * canvasSize.width,
-            y: box.minY * canvasSize.height,
-            width: box.width * canvasSize.width,
-            height: box.height * canvasSize.height
+            x: topLeft.x * canvasSize.width,
+            y: topLeft.y * canvasSize.height,
+            width: (bottomRight.x - topLeft.x) * canvasSize.width,
+            height: (bottomRight.y - topLeft.y) * canvasSize.height
         ).insetBy(dx: -6, dy: -6)
 
         Canvas { context, _ in
@@ -465,9 +479,12 @@ public struct AnnotationStudioView: View {
 
     @ViewBuilder
     private func draftOverlay(draft: AnnotationItem, canvasSize: CGSize) -> some View {
+        let mapping = gestureMapping ?? currentMapping
+        let startOut = mapping.toOutput(draft.startPoint)
+        let endOut = mapping.toOutput(draft.endPoint)
         Canvas { context, size in
-            let p1 = CGPoint(x: draft.startPoint.x * size.width, y: draft.startPoint.y * size.height)
-            let p2 = CGPoint(x: draft.endPoint.x * size.width, y: draft.endPoint.y * size.height)
+            let p1 = CGPoint(x: startOut.x * size.width, y: startOut.y * size.height)
+            let p2 = CGPoint(x: endOut.x * size.width, y: endOut.y * size.height)
             let rect = CGRect(
                 x: min(p1.x, p2.x),
                 y: min(p1.y, p2.y),
@@ -547,6 +564,16 @@ public struct AnnotationStudioView: View {
             suggestedFilename: originalArtifact.suggestedFilename
         )
         onComplete(updated, action)
+    }
+
+    /// How the preview currently on screen relates to the source image.
+    private var currentMapping: AnnotationCanvasMapping {
+        renderer.canvasMapping(
+            baseWidth: originalArtifact.image.width,
+            baseHeight: originalArtifact.image.height,
+            items: items,
+            backdrop: backdropStyle
+        )
     }
 
     private func normalize(point: CGPoint, in size: CGSize) -> CGPoint {

@@ -65,10 +65,18 @@ public final class RecordingVisualEffectsController {
         keystrokePanel = nil
     }
 
+    /// The display the user is working on (where recordings start), not merely the key window's screen.
+    private static func screenUnderPointer() -> NSScreen? {
+        let pointer = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
     // MARK: - Animated Mouse Click Ripples
 
     private func setupClickRippleOverlay() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = Self.screenUnderPointer() else { return }
 
         let panel = NSPanel(
             contentRect: screen.frame,
@@ -119,7 +127,7 @@ public final class RecordingVisualEffectsController {
     // MARK: - Live Keystroke & Typing Caster HUD
 
     private func setupKeystrokeHUDOverlay(position: KeystrokeHUDPosition) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        guard let screen = Self.screenUnderPointer() else { return }
         let visible = screen.visibleFrame
         let hudSize = CGSize(width: 480, height: 64)
         let origin: CGPoint = switch position {
