@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Single-responsibility Use Case orchestrating still captures, cropping, and automatic clipboard handling.
+/// Single-responsibility Use Case orchestrating still captures, cropping, multi-window layouts, and clipboard defaults.
 public struct CaptureScreenUseCase: Sendable {
     private let captureEngine: ScreenCaptureEngineProtocol
     private let exportService: ClipboardAndExportServiceProtocol
@@ -19,6 +19,10 @@ public struct CaptureScreenUseCase: Sendable {
 
     public func prepareFreezeFrame() async throws -> FrozenDisplaySnapshot {
         try await captureEngine.prepareFrozenDisplaySnapshot()
+    }
+
+    public func listOpenWindowsWithThumbnails() async throws -> [WindowDescriptor] {
+        try await captureEngine.fetchOpenWindowsWithThumbnails()
     }
 
     public func captureFullscreen() async throws -> CapturedArtifact {
@@ -64,10 +68,14 @@ public struct CaptureScreenUseCase: Sendable {
         return artifact
     }
 
-    public func captureMultipleWindows(windowIDs: [UInt32]) async throws -> CapturedArtifact {
+    public func captureMultipleWindows(
+        windowIDs: [UInt32],
+        layout: MultiWindowLayoutStyle = .sideBySide
+    ) async throws -> CapturedArtifact {
         let settings = settingsRepository.loadSettings()
         let artifact = try await captureEngine.captureMultipleWindows(
             windowIDs: windowIDs,
+            layout: layout,
             includeShadow: settings.includeWindowShadow
         )
         applyPostCaptureDefaults(to: artifact)

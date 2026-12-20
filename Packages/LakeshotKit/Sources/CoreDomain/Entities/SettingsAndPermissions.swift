@@ -1,11 +1,12 @@
 import Foundation
 
-/// Global user preferences structured for "Simple Out-of-the-Box" defaults + "Advanced Studio" overrides.
+/// Global user preferences structured for "Simple Out-of-the-Box" defaults + "Pro Studio" overrides.
 public struct LakeshotSettings: Sendable, Equatable, Codable {
     public var defaultImageFormat: ImageExportFormat
     public var copyToClipboardAutomatically: Bool
     public var showQuickAccessOverlay: Bool
     public var quickOverlayDurationSeconds: Double
+    public var previewCorner: PreviewCornerPosition
     public var includeWindowShadow: Bool
     public var saveDirectoryPath: String
     public var playCaptureSound: Bool
@@ -15,7 +16,8 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         defaultImageFormat: ImageExportFormat = .png,
         copyToClipboardAutomatically: Bool = true,
         showQuickAccessOverlay: Bool = true,
-        quickOverlayDurationSeconds: Double = 7.0,
+        quickOverlayDurationSeconds: Double = 9.0,
+        previewCorner: PreviewCornerPosition = .bottomRight,
         includeWindowShadow: Bool = true,
         saveDirectoryPath: String = (NSSearchPathForDirectoriesInDomains(.desktopDirectory, .userDomainMask, true).first ?? NSHomeDirectory()),
         playCaptureSound: Bool = false,
@@ -25,6 +27,7 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         self.copyToClipboardAutomatically = copyToClipboardAutomatically
         self.showQuickAccessOverlay = showQuickAccessOverlay
         self.quickOverlayDurationSeconds = quickOverlayDurationSeconds
+        self.previewCorner = previewCorner
         self.includeWindowShadow = includeWindowShadow
         self.saveDirectoryPath = saveDirectoryPath
         self.playCaptureSound = playCaptureSound
@@ -36,10 +39,16 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
 public struct PermissionStatus: Sendable, Equatable {
     public let screenCaptureGranted: Bool
     public let microphoneGranted: Bool
+    public let accessibilityGranted: Bool
 
-    public init(screenCaptureGranted: Bool, microphoneGranted: Bool) {
+    public init(
+        screenCaptureGranted: Bool,
+        microphoneGranted: Bool,
+        accessibilityGranted: Bool = false
+    ) {
         self.screenCaptureGranted = screenCaptureGranted
         self.microphoneGranted = microphoneGranted
+        self.accessibilityGranted = accessibilityGranted
     }
 }
 

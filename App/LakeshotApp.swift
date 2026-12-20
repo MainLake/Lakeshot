@@ -25,6 +25,9 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         container = DependencyContainer()
+        container.coordinator.onDismissMenuPopover = { [weak self] in
+            self?.popover?.performClose(nil)
+        }
         setupStatusBarItem()
         observeRecordingBadge()
     }
@@ -54,7 +57,7 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         newPopover.behavior = .transient
         newPopover.animates = true
         newPopover.delegate = self
-        newPopover.contentSize = NSSize(width: 326, height: 470)
+        newPopover.contentSize = NSSize(width: 356, height: 560)
         newPopover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(coordinator: container.coordinator)
         )

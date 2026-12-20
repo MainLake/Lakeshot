@@ -3,6 +3,7 @@ import Foundation
 
 /// Non-destructive vector and privacy tools available in Annotation Studio.
 public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
+    case selectMove
     case arrow
     case rectangle
     case ellipse
@@ -17,22 +18,41 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
 
     public var displayName: String {
         switch self {
+        case .selectMove: return "Move"
         case .arrow: return "Arrow"
-        case .rectangle: return "Rectangle"
+        case .rectangle: return "Box"
         case .ellipse: return "Circle"
-        case .highlighter: return "Highlight"
+        case .highlighter: return "Marker"
         case .stepCounter: return "Steps"
         case .text: return "Text"
         case .emoji: return "Emoji"
         case .blur: return "Blur"
-        case .pixelate: return "Pixelate"
+        case .pixelate: return "Pixel"
         case .smartErase: return "Erase"
         case .crop: return "Crop"
         }
     }
 
+    public var helpDescription: String {
+        switch self {
+        case .selectMove: return "Select, drag to reposition, or press Delete to remove an item"
+        case .arrow: return "Draw directional pointer arrow"
+        case .rectangle: return "Draw rounded highlight box"
+        case .ellipse: return "Draw circle or oval callout"
+        case .highlighter: return "Draw translucent marker highlight"
+        case .stepCounter: return "Click to place numbered step badges (1, 2, 3...)"
+        case .text: return "Click to place custom text callout"
+        case .emoji: return "Click to stamp selected emoji"
+        case .blur: return "Drag over sensitive data to apply smooth Gaussian blur"
+        case .pixelate: return "Drag over sensitive data to pixelate"
+        case .smartErase: return "Cover unwanted UI elements using surrounding background color"
+        case .crop: return "Drag to crop image canvas"
+        }
+    }
+
     public var systemSymbolName: String {
         switch self {
+        case .selectMove: return "cursorarrow"
         case .arrow: return "arrow.up.right"
         case .rectangle: return "rectangle"
         case .ellipse: return "circle"
@@ -44,6 +64,23 @@ public enum AnnotationTool: String, Sendable, CaseIterable, Codable {
         case .pixelate: return "squareshape.split.3x3"
         case .smartErase: return "eraser.fill"
         case .crop: return "crop"
+        }
+    }
+}
+
+/// Optional studio backdrop frame style for presentation-ready screenshots.
+public enum CanvasBackdropStyle: String, Sendable, CaseIterable, Codable {
+    case none
+    case oceanGradient
+    case midnightSlate
+    case sunsetWarm
+
+    public var displayName: String {
+        switch self {
+        case .none: return "No Backdrop"
+        case .oceanGradient: return "Lake Blue"
+        case .midnightSlate: return "Dark Studio"
+        case .sunsetWarm: return "Warm Sunset"
         }
     }
 }
@@ -63,10 +100,11 @@ public struct RGBAColor: Sendable, Equatable, Codable {
     }
 
     public static let coralRed = RGBAColor(red: 1.0, green: 0.27, blue: 0.23)
-    public static let lakeBlue = RGBAColor(red: 0.16, green: 0.56, blue: 1.0)
-    public static let emerald = RGBAColor(red: 0.18, green: 0.82, blue: 0.48)
-    public static let amber = RGBAColor(red: 1.0, green: 0.74, blue: 0.12)
+    public static let lakeBlue = RGBAColor(red: 0.14, green: 0.54, blue: 1.0)
+    public static let emerald = RGBAColor(red: 0.14, green: 0.78, blue: 0.45)
+    public static let amber = RGBAColor(red: 0.98, green: 0.70, blue: 0.08)
     public static let pureWhite = RGBAColor(red: 1.0, green: 1.0, blue: 1.0)
+    public static let inkBlack = RGBAColor(red: 0.10, green: 0.11, blue: 0.13)
 }
 
 /// Single vector or filter element inside an annotation session.
@@ -101,11 +139,31 @@ public struct AnnotationItem: Identifiable, Sendable, Equatable {
     }
 
     public var boundingRect: CGRect {
-        CGRect(
+        if tool == .stepCounter || tool == .text || tool == .emoji {
+            let pad: CGFloat = 0.035
+            return CGRect(
+                x: startPoint.x - pad,
+                y: startPoint.y - pad,
+                width: pad * 2,
+                height: pad * 2
+            )
+        }
+        return CGRect(
             x: min(startPoint.x, endPoint.x),
             y: min(startPoint.y, endPoint.y),
-            width: abs(endPoint.x - startPoint.x),
-            height: abs(endPoint.y - startPoint.y)
+            width: max(0.015, abs(endPoint.x - startPoint.x)),
+            height: max(0.015, abs(endPoint.y - startPoint.y))
+        )
+    }
+
+    public mutating func translate(dx: CGFloat, dy: CGFloat) {
+        startPoint = CGPoint(
+            x: min(1.0, max(0.0, startPoint.x + dx)),
+            y: min(1.0, max(0.0, startPoint.y + dy))
+        )
+        endPoint = CGPoint(
+            x: min(1.0, max(0.0, endPoint.x + dx)),
+            y: min(1.0, max(0.0, endPoint.y + dy))
         )
     }
 }

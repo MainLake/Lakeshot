@@ -66,10 +66,9 @@ swift test --package-path Packages/LakeshotKit
 
 ## Versioning Roadmap
 
-- **`v0.1.0-alpha`** — Modular foundation, Menu Bar experience, Permission Onboarding, Instant Fullscreen / Area (Crosshair + Loupe) / Window capture, Quick Access Floating Overlay (Drag & Drop, Copy, Save, AirDrop, Pin), and Settings foundation.
-- **`v0.2.0-alpha`** — Full Interactive Annotation Studio (vectors, emojis, blur/pixelate, smart erase, crop).
-- **`v0.3.0-alpha`** — Hardware Screen Recording + Per-App System Audio & Multi-Microphone mixing.
-- **`v0.5.0-beta`** — Multi-Window composite capture, Scrolling Capture, Offline OCR, GIF export.
+- **`v0.1.0-alpha`** — Modular foundation, Menu Bar experience, Permission Onboarding, Instant Fullscreen / Area (Crosshair + Loupe) / Window capture, Quick Access Floating Overlay, and Settings foundation.
+- **`v0.2.0-alpha` (Current)** — Visual Window Studio Picker (works even for windows occluded behind full-screen apps), Multi-Window Side-by-Side & Separate ISO Recording for Video Editors, Movable Bottom-Right Quick Preview & Movable Pinned Screenshots with bidirectional return navigation, High-Contrast Solid UI, Interactive Annotation Studio (movable layers + Studio Backdrops), Cursor toggle, Animated Click Ripples, and Live Keystroke/Typing HUD.
+- **`v0.5.0-beta`** — Scrolling Capture, GIF export, customizable user hotkey recorder.
 - **`v1.0.0`** — Signed & Apple-Notarized DMG release + Homebrew Cask.
 
 ---

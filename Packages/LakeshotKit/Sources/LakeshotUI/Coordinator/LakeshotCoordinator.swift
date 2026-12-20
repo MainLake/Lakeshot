@@ -19,6 +19,9 @@ public final class LakeshotCoordinator {
     public private(set) var recordingElapsedSeconds = 0
     public private(set) var statusBannerMessage: String?
 
+    /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
+    public var onDismissMenuPopover: (() -> Void)?
+
     private let captureUseCase: CaptureScreenUseCase
     private let captureEngine: ScreenCaptureEngineProtocol
     private let recordingEngine: ScreenRecordingEngineProtocol
@@ -29,8 +32,10 @@ public final class LakeshotCoordinator {
     private let selectionController = FreezeFrameSelectionController()
     private let quickOverlayController = QuickAccessOverlayController()
     private let pinnedManager = PinnedScreenshotManager()
+    private let recordingEffectsController = RecordingVisualEffectsController()
     private var hotkeyManager: GlobalHotkeyManager?
 
+    private var windowPickerWindow: NSWindow?
     private var annotationWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -104,14 +109,24 @@ public final class LakeshotCoordinator {
         }
     }
 
+    public func ensureAccessibilityForKeystrokes() {
+        let trusted = permissionService.requestAccessibilityAccessIfNeeded()
+        Task { await refreshSystemContext() }
+        if !trusted {
+            MacPermissionService.openAccessibilityPrivacySettings()
+        }
+    }
+
     // MARK: - Screen Capture Flows
 
-    public func startInteractiveCapture(mode: CaptureMode) {
+    public func startAreaCapture() {
+        onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(90))
             do {
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
-                self.selectionController.present(snapshot: snapshot, initialMode: mode) { [weak self] result in
+                self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
                     guard let self else { return }
                     self.handleSelectionResult(result, snapshot: snapshot)
                 }
@@ -123,10 +138,16 @@ public final class LakeshotCoordinator {
         }
     }
 
+    /// Opens the Visual Window Studio Picker (works effortlessly even when a full-screen app covers other windows!).
+    public func openWindowCapturePicker(allowMultipleByDefault: Bool) {
+        onDismissMenuPopover?()
+        presentWindowStudioPicker(intent: .screenshot(allowMultiple: allowMultipleByDefault))
+    }
+
     public func triggerFullscreenCapture() {
+        onDismissMenuPopover?()
         Task {
             do {
-                // Brief 120ms delay if triggered from menu click so popover closes cleanly
                 try? await Task.sleep(for: .milliseconds(120))
                 let artifact = try await captureUseCase.captureFullscreen()
                 presentPostCaptureExperience(for: artifact)
@@ -139,8 +160,10 @@ public final class LakeshotCoordinator {
     }
 
     public func triggerAreaOCRCapture() {
+        onDismissMenuPopover?()
         Task { [weak self] in
             guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(90))
             do {
                 let snapshot = try await self.captureUseCase.prepareFreezeFrame()
                 self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
@@ -158,63 +181,89 @@ public final class LakeshotCoordinator {
         }
     }
 
-    // MARK: - Screen & Meeting Recording Flows
+    // MARK: - Screen, Area & Multi-Window Recording Flows
 
-    public func toggleScreenRecording(areaSelectionFirst: Bool = false) {
+    public func startFullscreenRecording() {
         if isRecordingVideo {
             stopActiveRecording()
             return
         }
+        onDismissMenuPopover?()
+        beginRecordingSession(target: .fullDisplay)
+    }
 
-        if areaSelectionFirst {
-            Task { [weak self] in
-                guard let self else { return }
-                do {
-                    let snapshot = try await self.captureUseCase.prepareFreezeFrame()
-                    self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
-                        guard let self else { return }
-                        switch result {
-                        case .area(let rect):
-                            self.beginRecordingSession(cropRect: rect, windowID: nil)
-                        case .singleWindow(let winID):
-                            self.beginRecordingSession(cropRect: nil, windowID: winID)
-                        default:
-                            break
-                        }
+    public func startAreaRecording() {
+        if isRecordingVideo {
+            stopActiveRecording()
+            return
+        }
+        onDismissMenuPopover?()
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(90))
+            do {
+                let snapshot = try await self.captureUseCase.prepareFreezeFrame()
+                self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .area(let rect):
+                        self.beginRecordingSession(target: .area(rect))
+                    case .singleWindow(let winID):
+                        self.beginRecordingSession(target: .singleWindow(winID))
+                    case .multipleWindows(let winIDs):
+                        self.beginRecordingSession(
+                            target: .multipleWindows(
+                                windowIDs: winIDs,
+                                layout: .sideBySide,
+                                outputMode: self.settings.recording.multiWindowOutputMode
+                            )
+                        )
+                    case .cancelled:
+                        break
                     }
-                } catch {
-                    self.openOnboardingWindow()
                 }
+            } catch {
+                self.openOnboardingWindow()
             }
-        } else {
-            beginRecordingSession(cropRect: nil, windowID: nil)
         }
     }
 
-    private func beginRecordingSession(cropRect: CGRect?, windowID: UInt32?) {
+    public func openWindowRecordingPicker() {
+        if isRecordingVideo {
+            stopActiveRecording()
+            return
+        }
+        onDismissMenuPopover?()
+        presentWindowStudioPicker(intent: .videoRecording)
+    }
+
+    private func beginRecordingSession(target: RecordingTarget) {
         Task {
             do {
-                let folderURL = URL(fileURLWithPath: settings.saveDirectoryPath, isDirectory: true)
-                try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-                let formatter = DateFormatter()
-                formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-                let outputURL = folderURL
-                    .appendingPathComponent("Lakeshot Recording \(formatter.string(from: Date()))")
-                    .appendingPathExtension("mov")
+                if settings.recording.showKeystrokeHUD && !permissionStatus.accessibilityGranted {
+                    _ = permissionService.requestAccessibilityAccessIfNeeded()
+                }
 
+                recordingEffectsController.startEffects(
+                    enableClickRipples: settings.recording.animateMouseClicks,
+                    enableKeystrokeHUD: settings.recording.showKeystrokeHUD
+                )
+
+                let folderURL = URL(fileURLWithPath: settings.saveDirectoryPath, isDirectory: true)
                 try await recordingEngine.startRecording(
-                    cropRect: cropRect,
-                    windowID: windowID,
+                    target: target,
                     configuration: settings.recording,
-                    outputURL: outputURL
+                    outputDirectoryURL: folderURL
                 )
 
                 isRecordingVideo = true
                 recordingElapsedSeconds = 0
                 startRecordingTimer()
             } catch LakeshotError.screenPermissionDenied {
+                recordingEffectsController.stopEffects()
                 openOnboardingWindow()
             } catch {
+                recordingEffectsController.stopEffects()
                 presentTransientStatus(error.localizedDescription)
             }
         }
@@ -223,13 +272,20 @@ public final class LakeshotCoordinator {
     public func stopActiveRecording() {
         recordingTimerTask?.cancel()
         recordingTimerTask = nil
+        recordingEffectsController.stopEffects()
 
         Task {
             do {
-                let savedURL = try await recordingEngine.stopRecording()
+                let savedURLs = try await recordingEngine.stopRecording()
                 isRecordingVideo = false
-                presentTransientStatus("Saved recording: \(savedURL.lastPathComponent)")
-                MacSharingBridge.revealInFinder(savedURL)
+                if let firstURL = savedURLs.first {
+                    if savedURLs.count > 1 {
+                        presentTransientStatus("Saved \(savedURLs.count) video files in Finder")
+                    } else {
+                        presentTransientStatus("Saved recording: \(firstURL.lastPathComponent)")
+                    }
+                    NSWorkspace.shared.activateFileViewerSelecting(savedURLs)
+                }
             } catch {
                 isRecordingVideo = false
                 presentTransientStatus(error.localizedDescription)
@@ -237,14 +293,126 @@ public final class LakeshotCoordinator {
         }
     }
 
-    // MARK: - Window Management (Aggressive Memory Reclamation)
+    // MARK: - Visual Window Studio Picker Window
+
+    private func presentWindowStudioPicker(intent: WindowStudioPickerView.IntentMode) {
+        closeWindowPicker()
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let openWindows = try await self.captureUseCase.listOpenWindowsWithThumbnails()
+                let pickerView = WindowStudioPickerView(
+                    intent: intent,
+                    windows: openWindows,
+                    defaultOutputMode: self.settings.recording.multiWindowOutputMode,
+                    onRefresh: { [weak self] in
+                        (try? await self?.captureUseCase.listOpenWindowsWithThumbnails()) ?? []
+                    },
+                    onDecide: { [weak self] decision in
+                        guard let self else { return }
+                        self.closeWindowPicker()
+                        self.handleWindowPickerDecision(decision, intent: intent)
+                    }
+                )
+
+                let window = NSWindow(
+                    contentRect: CGRect(x: 0, y: 0, width: 920, height: 620),
+                    styleMask: [.titled, .closable, .resizable],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.title = "Lakeshot Window Studio"
+                window.isReleasedWhenClosed = false
+                window.center()
+                window.contentView = NSHostingView(rootView: pickerView)
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                self.windowPickerWindow = window
+            } catch LakeshotError.screenPermissionDenied {
+                self.openOnboardingWindow()
+            } catch {
+                self.presentTransientStatus(error.localizedDescription)
+            }
+        }
+    }
+
+    private func closeWindowPicker() {
+        windowPickerWindow?.contentView = nil
+        windowPickerWindow?.orderOut(nil)
+        windowPickerWindow?.close()
+        windowPickerWindow = nil
+    }
+
+    private func handleWindowPickerDecision(
+        _ decision: WindowStudioPickerView.PickerDecision,
+        intent: WindowStudioPickerView.IntentMode
+    ) {
+        switch decision {
+        case .cancel:
+            break
+
+        case .fallbackToOnScreenCrosshair:
+            Task { [weak self] in
+                guard let self else { return }
+                if let snapshot = try? await self.captureUseCase.prepareFreezeFrame() {
+                    self.selectionController.present(snapshot: snapshot, initialMode: .singleWindow) { [weak self] res in
+                        guard let self else { return }
+                        if case .videoRecording = intent {
+                            if case .singleWindow(let winID) = res {
+                                self.beginRecordingSession(target: .singleWindow(winID))
+                            }
+                        } else {
+                            self.handleSelectionResult(res, snapshot: snapshot)
+                        }
+                    }
+                }
+            }
+
+        case .captureSingleWindow(let windowID):
+            Task {
+                if let artifact = try? await captureUseCase.captureSingleWindow(windowID: windowID) {
+                    presentPostCaptureExperience(for: artifact)
+                }
+            }
+
+        case .captureMultipleWindows(let windowIDs, let layout):
+            Task {
+                if let artifact = try? await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: layout) {
+                    presentPostCaptureExperience(for: artifact)
+                }
+            }
+
+        case .recordSingleWindow(let windowID):
+            beginRecordingSession(target: .singleWindow(windowID))
+
+        case .recordMultipleWindows(let windowIDs, let layout, let outputMode):
+            updateSettings { $0.recording.multiWindowOutputMode = outputMode }
+            beginRecordingSession(
+                target: .multipleWindows(
+                    windowIDs: windowIDs,
+                    layout: layout,
+                    outputMode: outputMode
+                )
+            )
+        }
+    }
+
+    // MARK: - Window Management & Full Bidirectional Navigation
 
     public func openAnnotationStudio(for artifact: CapturedArtifact) {
         closeAnnotationWindow()
 
         let studioView = AnnotationStudioView(artifact: artifact) { [weak self] editedArtifact, action in
             guard let self else { return }
+            self.closeAnnotationWindow()
+
             switch action {
+            case .returnToPreviewMenu:
+                try? self.exportService.copyImageToClipboard(editedArtifact)
+                self.presentPostCaptureExperience(for: editedArtifact)
+            case .pinToScreen:
+                self.pinArtifactWithFullActions(editedArtifact)
             case .copyAndClose:
                 try? self.exportService.copyImageToClipboard(editedArtifact)
                 self.presentTransientStatus("Copied annotated capture to clipboard")
@@ -255,11 +423,10 @@ public final class LakeshotCoordinator {
                     MacSharingBridge.shareViaAirDrop(fileURL: url)
                 }
             }
-            self.closeAnnotationWindow()
         }
 
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 960, height: 640),
+            contentRect: CGRect(x: 0, y: 0, width: 1000, height: 670),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -281,13 +448,14 @@ public final class LakeshotCoordinator {
     }
 
     public func openSettingsWindow() {
+        onDismissMenuPopover?()
         if let existing = settingsWindow {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 620, height: 470),
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 520),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -302,13 +470,14 @@ public final class LakeshotCoordinator {
     }
 
     public func openOnboardingWindow() {
+        onDismissMenuPopover?()
         if let existing = onboardingWindow {
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 520, height: 430),
+            contentRect: CGRect(x: 0, y: 0, width: 540, height: 470),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -333,13 +502,13 @@ public final class LakeshotCoordinator {
     private func handleGlobalHotkey(_ action: GlobalHotkeyAction) {
         switch action {
         case .captureArea:
-            startInteractiveCapture(mode: .area)
+            startAreaCapture()
         case .captureWindow:
-            startInteractiveCapture(mode: .singleWindow)
+            openWindowCapturePicker(allowMultipleByDefault: false)
         case .captureFullscreen:
             triggerFullscreenCapture()
         case .toggleRecording:
-            toggleScreenRecording(areaSelectionFirst: false)
+            startFullscreenRecording()
         }
     }
 
@@ -362,9 +531,25 @@ public final class LakeshotCoordinator {
             }
         case .multipleWindows(let windowIDs):
             Task {
-                if let artifact = try? await captureUseCase.captureMultipleWindows(windowIDs: windowIDs) {
+                if let artifact = try? await captureUseCase.captureMultipleWindows(windowIDs: windowIDs, layout: .sideBySide) {
                     presentPostCaptureExperience(for: artifact)
                 }
+            }
+        }
+    }
+
+    private func pinArtifactWithFullActions(_ artifact: CapturedArtifact) {
+        pinnedManager.pin(artifact: artifact) { [weak self] pinnedArtifact, action in
+            guard let self else { return }
+            switch action {
+            case .copy:
+                try? self.exportService.copyImageToClipboard(pinnedArtifact)
+            case .save:
+                self.saveArtifactToConfiguredFolder(pinnedArtifact, reveal: true)
+            case .editInStudio:
+                self.openAnnotationStudio(for: pinnedArtifact)
+            case .returnToPreviewMenu:
+                self.presentPostCaptureExperience(for: pinnedArtifact)
             }
         }
     }
@@ -379,6 +564,7 @@ public final class LakeshotCoordinator {
         quickOverlayController.present(
             artifact: artifact,
             dragFileURL: tempDragURL,
+            corner: settings.previewCorner,
             durationSeconds: settings.quickOverlayDurationSeconds
         ) { [weak self] action in
             guard let self else { return }
@@ -390,9 +576,7 @@ public final class LakeshotCoordinator {
             case .annotate:
                 self.openAnnotationStudio(for: artifact)
             case .pin:
-                self.pinnedManager.pin(artifact: artifact) { [weak self] pinned in
-                    try? self?.exportService.copyImageToClipboard(pinned)
-                }
+                self.pinArtifactWithFullActions(artifact)
             case .ocr:
                 self.runOfflineOCR(on: artifact)
             case .airDrop:

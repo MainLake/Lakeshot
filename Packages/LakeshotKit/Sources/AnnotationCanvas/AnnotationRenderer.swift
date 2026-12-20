@@ -6,20 +6,24 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 import Metal
 
-/// GPU-assisted non-destructive vector & privacy filter renderer with immediate cache reclamation.
+/// GPU-assisted non-destructive vector, privacy filter, and Studio Backdrop renderer.
 public struct AnnotationRenderer: Sendable {
     public init() {}
 
-    /// Renders all annotation items onto the full-resolution Retina CGImage.
-    /// Item coordinates are expressed in normalized [0.0 ... 1.0] top-left image space for resolution independence.
-    public func render(baseImage: CGImage, items: [AnnotationItem]) -> CGImage {
-        guard !items.isEmpty else { return baseImage }
+    /// Renders all annotation items and optional Studio Backdrop onto the full-resolution Retina CGImage.
+    public func render(
+        baseImage: CGImage,
+        items: [AnnotationItem],
+        backdrop: CanvasBackdropStyle = .none
+    ) -> CGImage {
+        if items.isEmpty && backdrop == .none {
+            return baseImage
+        }
 
         let width = baseImage.width
         let height = baseImage.height
         let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
 
-        // Create Metal-backed CoreImage context for instant <0.3ms blur & pixelate shaders
         let metalDevice = MTLCreateSystemDefaultDevice()
         let ciContext: CIContext = if let metalDevice {
             CIContext(mtlDevice: metalDevice, options: [.cacheIntermediates: false])
@@ -32,7 +36,7 @@ public struct AnnotationRenderer: Sendable {
 
         var workingImage = baseImage
 
-        // Pass 1: Apply GPU privacy filters (Blur, Pixelate) directly on working image regions
+        // Pass 1: GPU privacy filters (Blur, Pixelate)
         let filterItems = items.filter { $0.tool == .blur || $0.tool == .pixelate }
         if !filterItems.isEmpty {
             var ciBase = CIImage(cgImage: workingImage)
@@ -62,9 +66,11 @@ public struct AnnotationRenderer: Sendable {
             }
         }
 
-        // Pass 2: Draw crisp vector shapes, smart erase patches, numbered badges, text, and emojis
+        // Pass 2: Vector layers, smart erase, step badges, text, and emojis
         let colorSpace = workingImage.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
+        var composited = workingImage
+
+        if let ctx = CGContext(
             data: nil,
             width: width,
             height: height,
@@ -72,97 +78,104 @@ public struct AnnotationRenderer: Sendable {
             bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return workingImage
-        }
+        ) {
+            ctx.interpolationQuality = .high
+            ctx.draw(workingImage, in: fullBounds)
 
-        ctx.interpolationQuality = .high
-        ctx.draw(workingImage, in: fullBounds)
+            let scale = max(1.0, CGFloat(width) / 1440.0)
 
-        let scale = max(1.0, CGFloat(width) / 1440.0)
-
-        for item in items where item.tool != .blur && item.tool != .pixelate && item.tool != .crop {
-            let p1 = denormalizePoint(item.startPoint, width: CGFloat(width), height: CGFloat(height), flipY: true)
-            let p2 = denormalizePoint(item.endPoint, width: CGFloat(width), height: CGFloat(height), flipY: true)
-            let rect = CGRect(
-                x: min(p1.x, p2.x),
-                y: min(p1.y, p2.y),
-                width: abs(p2.x - p1.x),
-                height: abs(p2.y - p1.y)
-            )
-            let strokeColor = CGColor(
-                red: item.color.red,
-                green: item.color.green,
-                blue: item.color.blue,
-                alpha: item.color.alpha
-            )
-            let scaledWidth = item.strokeWidth * 2.0 * scale
-
-            ctx.saveGState()
-            switch item.tool {
-            case .smartErase:
-                let sampleColor = sampleBorderColor(in: workingImage, around: rect)
-                ctx.setFillColor(sampleColor)
-                let path = CGPath(roundedRect: rect, cornerWidth: 4 * scale, cornerHeight: 4 * scale, transform: nil)
-                ctx.addPath(path)
-                ctx.fillPath()
-
-            case .rectangle:
-                ctx.setStrokeColor(strokeColor)
-                ctx.setLineWidth(scaledWidth)
-                let path = CGPath(roundedRect: rect, cornerWidth: 8 * scale, cornerHeight: 8 * scale, transform: nil)
-                ctx.addPath(path)
-                ctx.strokePath()
-
-            case .ellipse:
-                ctx.setStrokeColor(strokeColor)
-                ctx.setLineWidth(scaledWidth)
-                ctx.strokeEllipse(in: rect)
-
-            case .highlighter:
-                ctx.setStrokeColor(
-                    CGColor(red: item.color.red, green: item.color.green, blue: item.color.blue, alpha: 0.36)
+            for item in items where item.tool != .blur && item.tool != .pixelate && item.tool != .crop && item.tool != .selectMove {
+                let p1 = denormalizePoint(item.startPoint, width: CGFloat(width), height: CGFloat(height), flipY: true)
+                let p2 = denormalizePoint(item.endPoint, width: CGFloat(width), height: CGFloat(height), flipY: true)
+                let rect = CGRect(
+                    x: min(p1.x, p2.x),
+                    y: min(p1.y, p2.y),
+                    width: abs(p2.x - p1.x),
+                    height: abs(p2.y - p1.y)
                 )
-                ctx.setLineWidth(max(18.0 * scale, scaledWidth * 4.2))
-                ctx.setLineCap(.round)
-                ctx.move(to: p1)
-                ctx.addLine(to: p2)
-                ctx.strokePath()
-
-            case .arrow:
-                drawArrow(in: ctx, from: p1, to: p2, color: strokeColor, lineWidth: scaledWidth)
-
-            case .stepCounter:
-                let radius = 18.0 * scale
-                let badgeRect = CGRect(x: p1.x - radius, y: p1.y - radius, width: radius * 2, height: radius * 2)
-                ctx.setFillColor(strokeColor)
-                ctx.fillEllipse(in: badgeRect)
-                ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
-                ctx.setLineWidth(2.0 * scale)
-                ctx.strokeEllipse(in: badgeRect)
-                let label = "\(item.stepIndex ?? 1)"
-                drawCenteredText(label, in: ctx, center: p1, fontSize: 18 * scale, color: .white, bold: true)
-
-            case .text, .emoji:
-                let text = item.textPayload ?? (item.tool == .emoji ? "🔥" : "Note")
-                let fontSize = (item.tool == .emoji ? 38.0 : 24.0) * scale
-                let nsColor = NSColor(
-                    calibratedRed: item.color.red,
+                let strokeColor = CGColor(
+                    red: item.color.red,
                     green: item.color.green,
                     blue: item.color.blue,
                     alpha: item.color.alpha
                 )
-                drawCenteredText(text, in: ctx, center: p1, fontSize: fontSize, color: nsColor, bold: true)
+                let scaledWidth = item.strokeWidth * 2.0 * scale
 
-            default:
-                break
+                ctx.saveGState()
+                switch item.tool {
+                case .smartErase:
+                    let sampleColor = sampleBorderColor(in: workingImage, around: rect)
+                    ctx.setFillColor(sampleColor)
+                    let path = CGPath(roundedRect: rect, cornerWidth: 4 * scale, cornerHeight: 4 * scale, transform: nil)
+                    ctx.addPath(path)
+                    ctx.fillPath()
+
+                case .rectangle:
+                    ctx.setStrokeColor(strokeColor)
+                    ctx.setLineWidth(scaledWidth)
+                    let path = CGPath(roundedRect: rect, cornerWidth: 8 * scale, cornerHeight: 8 * scale, transform: nil)
+                    ctx.addPath(path)
+                    ctx.strokePath()
+
+                case .ellipse:
+                    ctx.setStrokeColor(strokeColor)
+                    ctx.setLineWidth(scaledWidth)
+                    ctx.strokeEllipse(in: rect)
+
+                case .highlighter:
+                    ctx.setStrokeColor(
+                        CGColor(red: item.color.red, green: item.color.green, blue: item.color.blue, alpha: 0.36)
+                    )
+                    ctx.setLineWidth(max(18.0 * scale, scaledWidth * 4.2))
+                    ctx.setLineCap(.round)
+                    ctx.move(to: p1)
+                    ctx.addLine(to: p2)
+                    ctx.strokePath()
+
+                case .arrow:
+                    drawArrow(in: ctx, from: p1, to: p2, color: strokeColor, lineWidth: scaledWidth)
+
+                case .stepCounter:
+                    let radius = max(16.0, item.strokeWidth * 5.0) * scale
+                    let badgeRect = CGRect(x: p1.x - radius, y: p1.y - radius, width: radius * 2, height: radius * 2)
+                    ctx.setShadow(offset: CGSize(width: 0, height: -2 * scale), blur: 6 * scale, color: CGColor(gray: 0, alpha: 0.35))
+                    ctx.setFillColor(strokeColor)
+                    ctx.fillEllipse(in: badgeRect)
+                    ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.95))
+                    ctx.setLineWidth(2.2 * scale)
+                    ctx.strokeEllipse(in: badgeRect)
+                    let label = "\(item.stepIndex ?? 1)"
+                    drawCenteredText(label, in: ctx, center: p1, fontSize: radius * 1.05, color: .white, bold: true)
+
+                case .text, .emoji:
+                    let text = item.textPayload ?? (item.tool == .emoji ? "🔥" : "Note")
+                    let baseSize: CGFloat = item.tool == .emoji ? 11.0 : 6.8
+                    let fontSize = max(18.0, item.strokeWidth * baseSize) * scale
+                    let nsColor = NSColor(
+                        calibratedRed: item.color.red,
+                        green: item.color.green,
+                        blue: item.color.blue,
+                        alpha: item.color.alpha
+                    )
+                    if item.tool == .text {
+                        drawPillBackedText(text, in: ctx, center: p1, fontSize: fontSize, textColor: nsColor, scale: scale)
+                    } else {
+                        drawCenteredText(text, in: ctx, center: p1, fontSize: fontSize, color: nsColor, bold: true)
+                    }
+
+                default:
+                    break
+                }
+                ctx.restoreGState()
             }
-            ctx.restoreGState()
+
+            if let img = ctx.makeImage() {
+                composited = img
+            }
         }
 
-        var composited = ctx.makeImage() ?? workingImage
-
-        // Pass 3: Optional non-destructive Crop tool item (uses last crop item if present)
+        // Pass 3: Optional Crop
         if let cropItem = items.last(where: { $0.tool == .crop }) {
             let cropRect = denormalizeRect(
                 cropItem.boundingRect,
@@ -176,7 +189,84 @@ public struct AnnotationRenderer: Sendable {
             }
         }
 
+        // Pass 4: Optional Studio Presentation Backdrop (Padding + Rounded Corners + Drop Shadow)
+        if backdrop != .none {
+            composited = applyStudioBackdrop(to: composited, style: backdrop)
+        }
+
         return composited
+    }
+
+    private func applyStudioBackdrop(to image: CGImage, style: CanvasBackdropStyle) -> CGImage {
+        let padding = max(64, Int(CGFloat(max(image.width, image.height)) * 0.065))
+        let outW = image.width + padding * 2
+        let outH = image.height + padding * 2
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+
+        let colors: [CGColor] = switch style {
+        case .oceanGradient:
+            [
+                CGColor(red: 0.10, green: 0.44, blue: 0.92, alpha: 1.0),
+                CGColor(red: 0.14, green: 0.74, blue: 0.90, alpha: 1.0)
+            ]
+        case .midnightSlate:
+            [
+                CGColor(red: 0.11, green: 0.14, blue: 0.21, alpha: 1.0),
+                CGColor(red: 0.05, green: 0.07, blue: 0.11, alpha: 1.0)
+            ]
+        case .sunsetWarm:
+            [
+                CGColor(red: 0.95, green: 0.36, blue: 0.32, alpha: 1.0),
+                CGColor(red: 0.98, green: 0.66, blue: 0.22, alpha: 1.0)
+            ]
+        case .none:
+            [CGColor(gray: 0.1, alpha: 1), CGColor(gray: 0.1, alpha: 1)]
+        }
+
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: outH),
+                end: CGPoint(x: outW, y: 0),
+                options: []
+            )
+        }
+
+        let imgRect = CGRect(x: padding, y: padding, width: image.width, height: image.height)
+        let cornerRadius = max(14.0, CGFloat(padding) * 0.26)
+        let roundedPath = CGPath(roundedRect: imgRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -CGFloat(padding) * 0.18),
+            blur: CGFloat(padding) * 0.48,
+            color: CGColor(gray: 0.0, alpha: 0.45)
+        )
+        ctx.setFillColor(CGColor(gray: 0.1, alpha: 1.0))
+        ctx.addPath(roundedPath)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.addPath(roundedPath)
+        ctx.clip()
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: imgRect)
+        ctx.restoreGState()
+
+        return ctx.makeImage() ?? image
     }
 
     private func denormalizePoint(_ pt: CGPoint, width: CGFloat, height: CGFloat, flipY: Bool) -> CGPoint {
@@ -231,6 +321,47 @@ public struct AnnotationRenderer: Sendable {
         ctx.addLine(to: wing2)
         ctx.closePath()
         ctx.fillPath()
+    }
+
+    private func drawPillBackedText(
+        _ string: String,
+        in ctx: CGContext,
+        center: CGPoint,
+        fontSize: CGFloat,
+        textColor: NSColor,
+        scale: CGFloat
+    ) {
+        let font = NSFont.boldSystemFont(ofSize: fontSize)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let attrString = NSAttributedString(string: string, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrString)
+        let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
+
+        let padX = 12.0 * scale
+        let padY = 7.0 * scale
+        let bgRect = CGRect(
+            x: center.x - bounds.width / 2.0 - padX,
+            y: center.y - bounds.height / 2.0 - padY,
+            width: bounds.width + padX * 2,
+            height: bounds.height + padY * 2
+        )
+
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -2 * scale), blur: 6 * scale, color: CGColor(gray: 0, alpha: 0.32))
+        ctx.setFillColor(textColor.cgColor)
+        let pill = CGPath(roundedRect: bgRect, cornerWidth: 8 * scale, cornerHeight: 8 * scale, transform: nil)
+        ctx.addPath(pill)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.textPosition = CGPoint(
+            x: center.x - bounds.width / 2.0,
+            y: center.y - bounds.height / 3.0
+        )
+        CTLineDraw(line, ctx)
     }
 
     private func drawCenteredText(

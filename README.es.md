@@ -17,11 +17,13 @@ Lakeshot unifica en una sola aplicación nativa para macOS la velocidad extrema 
   - **Pantalla Completa y Espacios de Trabajo / Múltiples Monitores**.
   - **OCR Offline** instantáneo (`Vision`) y **Capturas Flotantes (Pin)** siempre visibles.
 - **Annotation Studio (Editor Rápido):** Flechas, formas, pasos numerados, texto, emojis, iconos, recorte, difuminado (*blur*), pixelado y borrado inteligente.
-- **Grabación de Pantalla y Audio Inteligente:**
+- **Grabación de Pantalla, Multi-Ventana y Audio Inteligente:**
   - Compresión directa por hardware (`HEVC` / `H.264`) ideal para reuniones y conferencias largas sin calentar la Mac.
+  - **Grabación Simultánea de 2+ Ventanas:** Graba múltiples ventanas acomodadas lado a lado en vivo (*Composed Studio Video*) o genera **archivos de video independientes por ventana (Separate ISO Files)** listos para edición profesional de video.
+  - **Efectos en Vivo:** Control para incluir u omitir el cursor, animación visual de clics (*Click Ripples*) y barra inferior en vivo con lo que vas escribiendo y tus atajos de teclado (*Keystroke & Typing HUD*).
   - **Audio Interno Filtrado por Aplicación** (graba únicamente Zoom, Google Meet, Teams o Safari ignorando otras notificaciones) sin instalar drivers virtuales externos.
-  - Selector de múltiples micrófonos con medidor de volumen en vivo, mezcla inteligente por defecto (*Smart Mix*) y pistas separadas opcionales (*Multi-Track*).
-- **Integración Profunda con macOS:** Miniatura flotante (*Quick Access Overlay*) con **Drag & Drop** directo a cualquier app, envío por **AirDrop**, Portapapeles Universal y atajos globales ligeros.
+  - Selector de múltiples micrófonos con mezcla inteligente por defecto (*Smart Mix*).
+- **Integración Profunda y Movilidad Total en macOS:** Miniatura flotante en la esquina inferior derecha (*Quick Access Preview*) 100% reposicionable con barra de arrastre dedicada + **Drag & Drop** del archivo hacia cualquier app, **Capturas Fijas (Pin)** totalmente movibles con retorno directo al menú o al editor, envío por **AirDrop** y selector visual de ventanas (*Window Studio Picker*) que detecta incluso ventanas ocultas detrás de apps maximizadas.
 
 ---
 

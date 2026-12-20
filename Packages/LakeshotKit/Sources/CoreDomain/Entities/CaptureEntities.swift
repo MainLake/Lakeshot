@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-///Supported screenshot and workspace capture modes.
+/// Supported screenshot and workspace capture modes.
 public enum CaptureMode: String, Sendable, CaseIterable, Codable {
     case area
     case singleWindow
@@ -10,7 +10,47 @@ public enum CaptureMode: String, Sendable, CaseIterable, Codable {
     case allDisplays
 }
 
-/// Geometry representation decoupled from AppKit/SwiftUI views.
+/// Multi-window arrangement style for both screenshots and multi-window video recordings.
+public enum MultiWindowLayoutStyle: String, Sendable, CaseIterable, Codable {
+    case sideBySide
+    case topAndBottom
+    case originalScreenPositions
+
+    public var displayName: String {
+        switch self {
+        case .sideBySide: return "Side by Side (Horizontal Studio)"
+        case .topAndBottom: return "Stacked (Top & Bottom)"
+        case .originalScreenPositions: return "Screen Positions"
+        }
+    }
+
+    public var systemSymbolName: String {
+        switch self {
+        case .sideBySide: return "rectangle.split.2x1.fill"
+        case .topAndBottom: return "rectangle.split.1x2.fill"
+        case .originalScreenPositions: return "macwindow.on.rectangle"
+        }
+    }
+}
+
+/// Corner placement for the floating Quick Access preview card.
+public enum PreviewCornerPosition: String, Sendable, CaseIterable, Codable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    public var displayName: String {
+        switch self {
+        case .bottomRight: return "Bottom Right (macOS Standard)"
+        case .bottomLeft: return "Bottom Left"
+        case .topRight: return "Top Right"
+        case .topLeft: return "Top Left"
+        }
+    }
+}
+
+/// Geometry and live preview representation of an open macOS window (including occluded windows).
 public struct WindowDescriptor: Identifiable, Sendable, Equatable {
     public let id: UInt32
     public let title: String
@@ -18,6 +58,7 @@ public struct WindowDescriptor: Identifiable, Sendable, Equatable {
     public let bundleIdentifier: String?
     public let frame: CGRect
     public let layer: Int
+    public let thumbnail: CGImage?
 
     public init(
         id: UInt32,
@@ -25,7 +66,8 @@ public struct WindowDescriptor: Identifiable, Sendable, Equatable {
         ownerName: String,
         bundleIdentifier: String?,
         frame: CGRect,
-        layer: Int
+        layer: Int,
+        thumbnail: CGImage? = nil
     ) {
         self.id = id
         self.title = title
@@ -33,6 +75,14 @@ public struct WindowDescriptor: Identifiable, Sendable, Equatable {
         self.bundleIdentifier = bundleIdentifier
         self.frame = frame
         self.layer = layer
+        self.thumbnail = thumbnail
+    }
+
+    public static func == (lhs: WindowDescriptor, rhs: WindowDescriptor) -> Bool {
+        lhs.id == rhs.id &&
+        lhs.title == rhs.title &&
+        lhs.ownerName == rhs.ownerName &&
+        lhs.frame == rhs.frame
     }
 }
 

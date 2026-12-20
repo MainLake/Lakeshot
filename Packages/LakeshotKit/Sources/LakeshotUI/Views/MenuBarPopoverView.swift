@@ -4,7 +4,7 @@ import LakeshotDesignSystem
 import MacSystemBridge
 import SwiftUI
 
-/// Sleek, tactile Menu Bar control center unifying Shottr-speed captures and CleanShot-grade recording.
+/// High-contrast, self-explanatory Menu Bar hub with zero muddy transparency.
 public struct MenuBarPopoverView: View {
     private let coordinator: LakeshotCoordinator
 
@@ -22,61 +22,62 @@ public struct MenuBarPopoverView: View {
 
             if let banner = coordinator.statusBannerMessage {
                 Text(banner)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(LakeshotTheme.accentPrimary)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(LakeshotTheme.accentPrimary.opacity(0.12))
+                            .fill(LakeshotTheme.accentPrimary.opacity(0.14))
                     )
             }
 
             captureSection
 
-            Divider().opacity(0.5)
+            Divider()
 
             recordingSection
 
-            Divider().opacity(0.5)
+            Divider()
 
             footerSection
         }
-        .padding(14)
-        .frame(width: 326)
+        .padding(15)
+        .frame(width: 356)
+        .background(LakeshotTheme.panelBackground)
         .task {
             await coordinator.refreshSystemContext()
         }
     }
 
     private var headerSection: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(LakeshotTheme.brandGradient)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
 
                 Image(systemName: "camera.aperture")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text("Lakeshot")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("v0.1-alpha")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 14.5, weight: .bold))
+                    Text("v0.2-alpha")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(LakeshotTheme.accentPrimary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
                         .background(
-                            Capsule().fill(LakeshotTheme.accentPrimary.opacity(0.14))
+                            Capsule().fill(LakeshotTheme.accentPrimary.opacity(0.15))
                         )
                 }
-                Text("Apple Silicon Native Suite")
-                    .font(.system(size: 10.5))
+                Text("Screenshots & Studio Screen Recorder")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
@@ -85,13 +86,24 @@ public struct MenuBarPopoverView: View {
             Button {
                 coordinator.openSettingsWindow()
             } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.primary.opacity(0.07)))
+                HStack(spacing: 4) {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 11.5))
+                    Text("Settings")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(LakeshotTheme.elevatedControlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                )
             }
             .buttonStyle(.plain)
-            .help("Settings & Pro Studio")
         }
     }
 
@@ -103,9 +115,9 @@ public struct MenuBarPopoverView: View {
                 Image(systemName: "exclamationmark.shield.fill")
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Screen Permission Needed")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Click to enable instant capture & app audio")
+                    Text("Grant Screen Recording Access")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Click here to complete 1-time macOS setup")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
@@ -114,59 +126,65 @@ public struct MenuBarPopoverView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
-            .padding(9)
+            .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.orange.opacity(0.14))
+                    .fill(Color.orange.opacity(0.15))
             )
         }
         .buttonStyle(.plain)
     }
 
     private var captureSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("SCREEN CAPTURE")
-                .font(.system(size: 10, weight: .bold))
+        VStack(alignment: .leading, spacing: 6) {
+            Text("SCREENSHOTS")
+                .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 4)
+                .padding(.leading, 2)
 
             LakeshotActionPill(
                 title: "Capture Area",
+                subtitle: "Crosshair + pixel magnifier loupe",
                 systemImage: "viewfinder",
                 shortcutHint: GlobalHotkeyAction.captureArea.shortcutLabel,
                 isProminent: true
             ) {
-                coordinator.startInteractiveCapture(mode: .area)
+                coordinator.startAreaCapture()
             }
 
             LakeshotActionPill(
                 title: "Capture Window",
+                subtitle: "Visual picker — works even behind full-screen apps",
                 systemImage: "macwindow",
                 shortcutHint: GlobalHotkeyAction.captureWindow.shortcutLabel
             ) {
-                coordinator.startInteractiveCapture(mode: .singleWindow)
+                coordinator.openWindowCapturePicker(allowMultipleByDefault: false)
             }
 
             LakeshotActionPill(
                 title: "Capture Multiple Windows",
-                systemImage: "macwindow.on.rectangle"
+                subtitle: "Arrange 2+ windows side-by-side cleanly",
+                systemImage: "rectangle.split.2x1.fill"
             ) {
-                coordinator.startInteractiveCapture(mode: .multiWindow)
+                coordinator.openWindowCapturePicker(allowMultipleByDefault: true)
             }
 
-            LakeshotActionPill(
-                title: "Capture Fullscreen",
-                systemImage: "display",
-                shortcutHint: GlobalHotkeyAction.captureFullscreen.shortcutLabel
-            ) {
-                coordinator.triggerFullscreenCapture()
-            }
+            HStack(spacing: 6) {
+                compactCaptureButton(
+                    title: "Fullscreen",
+                    icon: "display",
+                    hint: "⌃⇧3"
+                ) {
+                    coordinator.triggerFullscreenCapture()
+                }
 
-            LakeshotActionPill(
-                title: "Capture Text (Offline OCR)",
-                systemImage: "text.viewfinder"
-            ) {
-                coordinator.triggerAreaOCRCapture()
+                compactCaptureButton(
+                    title: "Copy Text (OCR)",
+                    icon: "text.viewfinder",
+                    hint: nil
+                ) {
+                    coordinator.triggerAreaOCRCapture()
+                }
             }
         }
     }
@@ -175,14 +193,14 @@ public struct MenuBarPopoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("SCREEN & MEETING RECORDER")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(coordinator.settings.recording.codec == .hevc ? "HEVC · \(coordinator.settings.recording.framesPerSecond)fps" : "H.264 · \(coordinator.settings.recording.framesPerSecond)fps")
+                Text("\(coordinator.settings.recording.codec == .hevc ? "HEVC" : "H.264") · \(coordinator.settings.recording.framesPerSecond) FPS")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
 
             if coordinator.isRecordingVideo {
                 Button {
@@ -191,17 +209,17 @@ public struct MenuBarPopoverView: View {
                     HStack {
                         Circle()
                             .fill(Color.white)
-                            .frame(width: 8, height: 8)
+                            .frame(width: 9, height: 9)
                         Text("Stop Recording (\(formattedDuration(coordinator.recordingElapsedSeconds)))")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                         Spacer()
                         Text("⌃⇧R")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.9))
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 11)
                     .background(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .fill(LakeshotTheme.recordingRed)
@@ -209,156 +227,313 @@ public struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                VStack(spacing: 6) {
-                    appAudioPickerRow
-                    microphonePickerRow
+                VStack(spacing: 7) {
+                    appAudioSelectorBox
+                    microphoneSelectorBox
+                    visualEffectsToggleRow
 
+                    // 3 Clear Recording Launch Modes
                     HStack(spacing: 6) {
-                        Button {
-                            coordinator.toggleScreenRecording(areaSelectionFirst: false)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "record.circle.fill")
-                                    .foregroundStyle(LakeshotTheme.recordingRed)
-                                Text("Record Fullscreen")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(LakeshotTheme.recordingRed.opacity(0.14))
-                            )
+                        recordingStartButton(
+                            title: "Full Screen",
+                            subtitle: "⌃⇧R",
+                            icon: "record.circle.fill",
+                            prominent: true
+                        ) {
+                            coordinator.startFullscreenRecording()
                         }
-                        .buttonStyle(.plain)
 
-                        Button {
-                            coordinator.toggleScreenRecording(areaSelectionFirst: true)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "rectangle.dashed.badge.record")
-                                Text("Area / App")
-                                    .font(.system(size: 12.5, weight: .medium))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(Color.primary.opacity(0.07))
-                            )
+                        recordingStartButton(
+                            title: "Window(s)",
+                            subtitle: "1 or 2+ Studio",
+                            icon: "rectangle.split.2x1",
+                            prominent: false
+                        ) {
+                            coordinator.openWindowRecordingPicker()
                         }
-                        .buttonStyle(.plain)
+
+                        recordingStartButton(
+                            title: "Custom Area",
+                            subtitle: "Crop region",
+                            icon: "viewfinder.rectangular",
+                            prominent: false
+                        ) {
+                            coordinator.startAreaRecording()
+                        }
                     }
                 }
             }
         }
     }
 
-    private var appAudioPickerRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 11.5))
-                .foregroundStyle(LakeshotTheme.accentPrimary)
-                .frame(width: 16)
-
-            Menu {
-                Button("Entire System Audio (Default)") {
-                    coordinator.updateSettings { $0.recording.systemAudioFilter = .entireSystem }
-                }
-                Button("Muted (No Internal Audio)") {
-                    coordinator.updateSettings { $0.recording.systemAudioFilter = .muted }
-                }
-                if !coordinator.runningApplications.isEmpty {
-                    Divider()
-                    Text("Isolate Single App Audio:")
-                    ForEach(coordinator.runningApplications) { app in
-                        Button(app.name) {
-                            coordinator.updateSettings {
-                                $0.recording.systemAudioFilter = .specificApplication(
-                                    bundleIdentifier: app.id,
-                                    displayName: app.name
-                                )
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack {
-                    Text(systemAudioSummary)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                    Spacer()
-                }
+    private var appAudioSelectorBox: some View {
+        Menu {
+            Button("Record All System Audio (Default)") {
+                coordinator.updateSettings { $0.recording.systemAudioFilter = .entireSystem }
             }
-            .menuStyle(.borderlessButton)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-    }
-
-    private var microphonePickerRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                coordinator.updateSettings { $0.recording.captureMicrophone.toggle() }
-            } label: {
-                Image(systemName: coordinator.settings.recording.captureMicrophone ? "mic.fill" : "mic.slash.fill")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(coordinator.settings.recording.captureMicrophone ? LakeshotTheme.successEmerald : .secondary)
-                    .frame(width: 16)
+            Button("Mute Internal System Audio") {
+                coordinator.updateSettings { $0.recording.systemAudioFilter = .muted }
             }
-            .buttonStyle(.plain)
-
-            Menu {
-                Button("System Default Microphone") {
-                    coordinator.updateSettings {
-                        $0.recording.captureMicrophone = true
-                        $0.recording.selectedMicrophoneID = nil
-                    }
-                }
-                if !coordinator.availableMicrophones.isEmpty {
-                    Divider()
-                    ForEach(coordinator.availableMicrophones) { mic in
-                        Button(mic.name) {
-                            coordinator.updateSettings {
-                                $0.recording.captureMicrophone = true
-                                $0.recording.selectedMicrophoneID = mic.id
-                            }
-                        }
-                    }
-                }
+            if !coordinator.runningApplications.isEmpty {
                 Divider()
-                Button("Disable Microphone") {
-                    coordinator.updateSettings { $0.recording.captureMicrophone = false }
-                }
-            } label: {
-                HStack {
-                    Text(microphoneSummary)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                    Spacer()
+                Text("Record Audio from Only One Application:")
+                ForEach(coordinator.runningApplications) { app in
+                    Button("Only \(app.name)") {
+                        coordinator.updateSettings {
+                            $0.recording.systemAudioFilter = .specificApplication(
+                                bundleIdentifier: app.id,
+                                displayName: app.name
+                            )
+                        }
+                    }
                 }
             }
-            .menuStyle(.borderlessButton)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: coordinator.settings.recording.systemAudioFilter == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LakeshotTheme.accentPrimary)
+                    .frame(width: 18)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("System / Meeting Audio")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(systemAudioSummary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(LakeshotTheme.elevatedControlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .buttonStyle(.plain)
+    }
+
+    private var microphoneSelectorBox: some View {
+        Menu {
+            Button("Use Default System Microphone") {
+                coordinator.updateSettings {
+                    $0.recording.captureMicrophone = true
+                    $0.recording.selectedMicrophoneID = nil
+                }
+            }
+            if !coordinator.availableMicrophones.isEmpty {
+                Divider()
+                ForEach(coordinator.availableMicrophones) { mic in
+                    Button(mic.name) {
+                        coordinator.updateSettings {
+                            $0.recording.captureMicrophone = true
+                            $0.recording.selectedMicrophoneID = mic.id
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Turn Off Microphone") {
+                coordinator.updateSettings { $0.recording.captureMicrophone = false }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: coordinator.settings.recording.captureMicrophone ? "mic.fill" : "mic.slash.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(coordinator.settings.recording.captureMicrophone ? LakeshotTheme.successEmerald : .secondary)
+                    .frame(width: 18)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Microphone Voice Input")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Text(microphoneSummary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(LakeshotTheme.elevatedControlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var visualEffectsToggleRow: some View {
+        HStack(spacing: 6) {
+            effectToggleChip(
+                title: "Cursor",
+                icon: "cursorarrow",
+                isActive: coordinator.settings.recording.includeCursor,
+                helpText: "Show or hide mouse cursor in video"
+            ) {
+                coordinator.updateSettings { $0.recording.includeCursor.toggle() }
+            }
+
+            effectToggleChip(
+                title: "Click Ripple",
+                icon: "target",
+                isActive: coordinator.settings.recording.animateMouseClicks,
+                helpText: "Animate a visible ring whenever you click during recording"
+            ) {
+                coordinator.updateSettings { $0.recording.animateMouseClicks.toggle() }
+            }
+
+            effectToggleChip(
+                title: "Keystrokes",
+                icon: "keyboard",
+                isActive: coordinator.settings.recording.showKeystrokeHUD,
+                helpText: "Display live typing & shortcuts banner at the bottom of the screen"
+            ) {
+                let enabling = !coordinator.settings.recording.showKeystrokeHUD
+                coordinator.updateSettings { $0.recording.showKeystrokeHUD = enabling }
+                if enabling {
+                    coordinator.ensureAccessibilityForKeystrokes()
+                }
+            }
+        }
+    }
+
+    private func effectToggleChip(
+        title: String,
+        icon: String,
+        isActive: Bool,
+        helpText: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: isActive ? "checkmark.circle.fill" : icon)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(isActive ? LakeshotTheme.accentPrimary : .secondary)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isActive ? .primary : .secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isActive ? LakeshotTheme.accentPrimary.opacity(0.14) : LakeshotTheme.elevatedControlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        isActive ? LakeshotTheme.accentPrimary : Color.primary.opacity(0.12),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+    }
+
+    private func compactCaptureButton(
+        title: String,
+        icon: String,
+        hint: String?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(LakeshotTheme.accentPrimary)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer(minLength: 2)
+                if let hint {
+                    Text(hint)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(LakeshotTheme.elevatedControlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func recordingStartButton(
+        title: String,
+        subtitle: String,
+        icon: String,
+        prominent: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(prominent ? .white : LakeshotTheme.recordingRed)
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(prominent ? .white : .primary)
+                }
+                Text(subtitle)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(prominent ? Color.white.opacity(0.85) : .secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(prominent ? LakeshotTheme.recordingRed : LakeshotTheme.elevatedControlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        prominent ? Color.white.opacity(0.2) : Color.primary.opacity(0.14),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var footerSection: some View {
         HStack {
-            Button("Permissions Guide") {
+            Button("Permissions Setup") {
                 coordinator.openOnboardingWindow()
             }
             .buttonStyle(.plain)
-            .font(.system(size: 11))
+            .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.secondary)
 
             Spacer()
@@ -367,33 +542,32 @@ public struct MenuBarPopoverView: View {
                 NSApplication.shared.terminate(nil)
             }
             .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
     }
 
     private var systemAudioSummary: String {
         switch coordinator.settings.recording.systemAudioFilter {
         case .muted:
-            return "Internal Audio: Muted"
+            return "Muted (No Internal Audio)"
         case .entireSystem:
-            return "Audio: All System Audio"
+            return "All macOS System Audio"
         case .specificApplication(_, let name):
-            return "App Only: \(name)"
+            return "Only \(name)"
         }
     }
 
     private var microphoneSummary: String {
         guard coordinator.settings.recording.captureMicrophone else {
-            return "Microphone: Off"
+            return "Off (Muted)"
         }
         if let id = coordinator.settings.recording.selectedMicrophoneID,
            let match = coordinator.availableMicrophones.first(where: { $0.id == id }) {
-            return "Mic: \(match.name)"
+            return match.name
         }
-        let defaultName = coordinator.availableMicrophones.first(where: \.isDefault)?.name ?? "Default Mic"
-        return "Mic: \(defaultName)"
+        return coordinator.availableMicrophones.first(where: \.isDefault)?.name ?? "System Default Mic"
     }
 
     private func formattedDuration(_ totalSeconds: Int) -> String {

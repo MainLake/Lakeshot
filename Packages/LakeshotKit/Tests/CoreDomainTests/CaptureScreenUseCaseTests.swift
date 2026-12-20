@@ -23,7 +23,6 @@ struct CaptureScreenUseCaseTests {
             selectionRectInPoints: CGRect(x: 10, y: 20, width: 120, height: 80)
         )
 
-        // Scale factor is 2.0 -> 120x80 points must yield 240x160 pixels
         #expect(cropped.pixelWidth == 240)
         #expect(cropped.pixelHeight == 160)
         #expect(cropped.mode == .area)
@@ -51,11 +50,34 @@ struct CaptureScreenUseCaseTests {
         }
         #expect(exporter.clipboardCopyCount == 0)
     }
+
+    @Test("Multi-window capture forwards layout style and copies result when configured")
+    func multiWindowCaptureUsesLayoutStyle() async throws {
+        let engine = StubCaptureEngine()
+        let exporter = SpyExportService()
+        let repo = InMemorySettingsRepo(settings: LakeshotSettings(copyToClipboardAutomatically: true))
+
+        let useCase = CaptureScreenUseCase(
+            captureEngine: engine,
+            exportService: exporter,
+            settingsRepository: repo
+        )
+
+        let artifact = try await useCase.captureMultipleWindows(
+            windowIDs: [101, 202],
+            layout: .sideBySide
+        )
+        #expect(artifact.mode == .multiWindow)
+        #expect(engine.lastRequestedLayout == .sideBySide)
+        #expect(exporter.clipboardCopyCount == 1)
+    }
 }
 
 // MARK: - Pure Swift Test Doubles (Zero Framework Coupling)
 
 private final class StubCaptureEngine: ScreenCaptureEngineProtocol, @unchecked Sendable {
+    var lastRequestedLayout: MultiWindowLayoutStyle?
+
     func prepareFrozenDisplaySnapshot() async throws -> FrozenDisplaySnapshot {
         FrozenDisplaySnapshot(
             displayID: 1,
@@ -66,6 +88,20 @@ private final class StubCaptureEngine: ScreenCaptureEngineProtocol, @unchecked S
         )
     }
 
+    func fetchOpenWindowsWithThumbnails() async throws -> [WindowDescriptor] {
+        [
+            WindowDescriptor(
+                id: 101,
+                title: "Document",
+                ownerName: "Notes",
+                bundleIdentifier: "com.apple.Notes",
+                frame: CGRect(x: 0, y: 0, width: 500, height: 400),
+                layer: 0,
+                thumbnail: Self.makeTestImage(width: 200, height: 150)
+            )
+        ]
+    }
+
     func captureActiveDisplay() async throws -> CapturedArtifact {
         CapturedArtifact(image: Self.makeTestImage(width: 800, height: 600), mode: .activeDisplay)
     }
@@ -74,8 +110,13 @@ private final class StubCaptureEngine: ScreenCaptureEngineProtocol, @unchecked S
         CapturedArtifact(image: Self.makeTestImage(width: 400, height: 300), mode: .singleWindow)
     }
 
-    func captureMultipleWindows(windowIDs: [UInt32], includeShadow: Bool) async throws -> CapturedArtifact {
-        CapturedArtifact(image: Self.makeTestImage(width: 600, height: 400), mode: .multiWindow)
+    func captureMultipleWindows(
+        windowIDs: [UInt32],
+        layout: MultiWindowLayoutStyle,
+        includeShadow: Bool
+    ) async throws -> CapturedArtifact {
+        lastRequestedLayout = layout
+        return CapturedArtifact(image: Self.makeTestImage(width: 900, height: 450), mode: .multiWindow)
     }
 
     func listCapturableApplications() async throws -> [CapturableApplication] {

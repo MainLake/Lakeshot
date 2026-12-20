@@ -29,12 +29,18 @@ public struct FrozenDisplaySnapshot: Sendable {
 public protocol ScreenCaptureEngineProtocol: Sendable {
     /// Instant snapshot of the active display along with window geometry for freeze-frame selection.
     func prepareFrozenDisplaySnapshot() async throws -> FrozenDisplaySnapshot
+    /// Lists all capturable windows (even those covered behind full-screen/maximized apps) with live preview thumbnails.
+    func fetchOpenWindowsWithThumbnails() async throws -> [WindowDescriptor]
     /// Captures the entire active display directly via GPU-backed ScreenCaptureKit.
     func captureActiveDisplay() async throws -> CapturedArtifact
-    /// Captures a specific single window with optional macOS shadow.
+    /// Captures a specific single window with optional macOS shadow (works even if covered by other windows).
     func captureWindow(windowID: UInt32, includeShadow: Bool) async throws -> CapturedArtifact
-    /// Captures and composites multiple windows simultaneously into a single transparent canvas.
-    func captureMultipleWindows(windowIDs: [UInt32], includeShadow: Bool) async throws -> CapturedArtifact
+    /// Captures and arranges multiple windows simultaneously using the chosen studio layout.
+    func captureMultipleWindows(
+        windowIDs: [UInt32],
+        layout: MultiWindowLayoutStyle,
+        includeShadow: Bool
+    ) async throws -> CapturedArtifact
     /// Lists running applications that can emit audio for per-app audio recording.
     func listCapturableApplications() async throws -> [CapturableApplication]
 }
@@ -43,12 +49,12 @@ public protocol ScreenRecordingEngineProtocol: Sendable {
     var isRecording: Bool { get async }
     func availableMicrophones() async -> [AudioInputDevice]
     func startRecording(
-        cropRect: CGRect?,
-        windowID: UInt32?,
+        target: RecordingTarget,
         configuration: RecordingConfiguration,
-        outputURL: URL
+        outputDirectoryURL: URL
     ) async throws
-    func stopRecording() async throws -> URL
+    /// Stops recording and returns all produced video file URLs (1 file for single/composed, 2+ files for separate ISO recording).
+    func stopRecording() async throws -> [URL]
 }
 
 public protocol ClipboardAndExportServiceProtocol: Sendable {
@@ -62,6 +68,7 @@ public protocol PermissionServiceProtocol: Sendable {
     func currentStatus() async -> PermissionStatus
     func requestScreenCaptureAccess() async -> Bool
     func requestMicrophoneAccess() async -> Bool
+    func requestAccessibilityAccessIfNeeded() -> Bool
 }
 
 public protocol SettingsRepositoryProtocol: Sendable {

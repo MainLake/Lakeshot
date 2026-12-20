@@ -3,7 +3,7 @@ import CoreDomain
 import LakeshotDesignSystem
 import SwiftUI
 
-/// Two-tier Settings UI: Simple Out-of-the-Box defaults + Pro Studio deep hardware & audio controls.
+/// Two-tier Settings UI: Simple Out-of-the-Box defaults + Pro Studio deep hardware, layout & audio controls.
 public struct LakeshotSettingsView: View {
     private let coordinator: LakeshotCoordinator
 
@@ -15,12 +15,12 @@ public struct LakeshotSettingsView: View {
         TabView {
             generalSettingsTab
                 .tabItem {
-                    Label("General", systemImage: "sparkles")
+                    Label("General & Preview", systemImage: "sparkles")
                 }
 
             recordingSimpleTab
                 .tabItem {
-                    Label("Audio & Video", systemImage: "video.fill")
+                    Label("Recording & Effects", systemImage: "video.fill")
                 }
 
             proStudioTab
@@ -29,12 +29,12 @@ public struct LakeshotSettingsView: View {
                 }
         }
         .padding(18)
-        .frame(width: 600, height: 440)
+        .frame(width: 630, height: 490)
     }
 
     private var generalSettingsTab: some View {
         Form {
-            Section("Quick Workflow (Out-of-the-Box)") {
+            Section("Floating Quick Preview & Clipboard") {
                 Toggle(
                     "Copy captures to Universal Clipboard automatically",
                     isOn: Binding(
@@ -44,15 +44,27 @@ public struct LakeshotSettingsView: View {
                 )
 
                 Toggle(
-                    "Show Floating Quick Access Thumbnail (Drag & Drop, AirDrop, Pin)",
+                    "Show movable Floating Quick Preview after capture",
                     isOn: Binding(
                         get: { coordinator.settings.showQuickAccessOverlay },
                         set: { val in coordinator.updateSettings { $0.showQuickAccessOverlay = val } }
                     )
                 )
 
+                Picker(
+                    "Default Quick Preview Corner",
+                    selection: Binding(
+                        get: { coordinator.settings.previewCorner },
+                        set: { val in coordinator.updateSettings { $0.previewCorner = val } }
+                    )
+                ) {
+                    ForEach(PreviewCornerPosition.allCases, id: \.self) { corner in
+                        Text(corner.displayName).tag(corner)
+                    }
+                }
+
                 Toggle(
-                    "Include native macOS shadow on single/multi-window captures",
+                    "Include macOS window shadow on single/multi-window captures",
                     isOn: Binding(
                         get: { coordinator.settings.includeWindowShadow },
                         set: { val in coordinator.updateSettings { $0.includeWindowShadow = val } }
@@ -60,7 +72,7 @@ public struct LakeshotSettingsView: View {
                 )
             }
 
-            Section("Save Destination") {
+            Section("Save Destination Folder") {
                 HStack {
                     Text(coordinator.settings.saveDirectoryPath)
                         .font(.system(size: 12, design: .monospaced))
@@ -76,14 +88,14 @@ public struct LakeshotSettingsView: View {
                 }
             }
 
-            Section("Global Carbon Hotkeys (0% Idle CPU)") {
+            Section("Global Shortcuts") {
                 HStack {
-                    Text("Capture Area (Freeze-Frame + Loupe)")
+                    Text("Capture Area (Freeze-Frame + Pixel Loupe)")
                     Spacer()
                     Text("⌃⇧4").font(.system(.body, design: .monospaced))
                 }
                 HStack {
-                    Text("Capture Single / Multi Window")
+                    Text("Open Visual Window Capture Studio")
                     Spacer()
                     Text("⌃⇧5").font(.system(.body, design: .monospaced))
                 }
@@ -93,7 +105,7 @@ public struct LakeshotSettingsView: View {
                     Text("⌃⇧3").font(.system(.body, design: .monospaced))
                 }
                 HStack {
-                    Text("Start / Stop Screen & Meeting Recording")
+                    Text("Start / Stop Screen Recording")
                     Spacer()
                     Text("⌃⇧R").font(.system(.body, design: .monospaced))
                 }
@@ -104,7 +116,61 @@ public struct LakeshotSettingsView: View {
 
     private var recordingSimpleTab: some View {
         Form {
-            Section("Meetings & Conferences Audio") {
+            Section("Cursor, Clicks & Live Typing Overlay") {
+                Toggle(
+                    "Include mouse cursor in video recordings",
+                    isOn: Binding(
+                        get: { coordinator.settings.recording.includeCursor },
+                        set: { val in coordinator.updateSettings { $0.recording.includeCursor = val } }
+                    )
+                )
+
+                Toggle(
+                    "Animate click ripple ring whenever clicking",
+                    isOn: Binding(
+                        get: { coordinator.settings.recording.animateMouseClicks },
+                        set: { val in coordinator.updateSettings { $0.recording.animateMouseClicks = val } }
+                    )
+                )
+
+                HStack {
+                    Toggle(
+                        "Show live Keystroke & Typing HUD at bottom of screen",
+                        isOn: Binding(
+                            get: { coordinator.settings.recording.showKeystrokeHUD },
+                            set: { val in
+                                coordinator.updateSettings { $0.recording.showKeystrokeHUD = val }
+                                if val {
+                                    coordinator.ensureAccessibilityForKeystrokes()
+                                }
+                            }
+                        )
+                    )
+
+                    if coordinator.settings.recording.showKeystrokeHUD && !coordinator.permissionStatus.accessibilityGranted {
+                        Button("Authorize Keystrokes") {
+                            coordinator.ensureAccessibilityForKeystrokes()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            Section("Multi-Window Recording Mode (2+ Windows)") {
+                Picker(
+                    "Multi-Window Video Output",
+                    selection: Binding(
+                        get: { coordinator.settings.recording.multiWindowOutputMode },
+                        set: { val in coordinator.updateSettings { $0.recording.multiWindowOutputMode = val } }
+                    )
+                ) {
+                    ForEach(MultiWindowRecordingOutputMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+            }
+
+            Section("Meetings & Voice Audio") {
                 Toggle(
                     "Record Microphone Voice",
                     isOn: Binding(
@@ -114,7 +180,7 @@ public struct LakeshotSettingsView: View {
                 )
 
                 Picker(
-                    "Audio Output Mode",
+                    "Audio Track Layout",
                     selection: Binding(
                         get: { coordinator.settings.recording.audioMixMode },
                         set: { val in coordinator.updateSettings { $0.recording.audioMixMode = val } }
@@ -124,16 +190,6 @@ public struct LakeshotSettingsView: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
-            }
-
-            Section("Visual Aids") {
-                Toggle(
-                    "Highlight cursor clicks during recording",
-                    isOn: Binding(
-                        get: { coordinator.settings.recording.highlightCursorClicks },
-                        set: { val in coordinator.updateSettings { $0.recording.highlightCursorClicks = val } }
-                    )
-                )
             }
         }
         .formStyle(.grouped)
@@ -184,10 +240,10 @@ public struct LakeshotSettingsView: View {
                         get: { coordinator.settings.quickOverlayDurationSeconds },
                         set: { val in coordinator.updateSettings { $0.quickOverlayDurationSeconds = val } }
                     ),
-                    in: 3...15,
+                    in: 4...20,
                     step: 1
                 ) {
-                    Text("Quick Overlay Timeout (\(Int(coordinator.settings.quickOverlayDurationSeconds))s)")
+                    Text("Quick Preview Auto-Hide (\(Int(coordinator.settings.quickOverlayDurationSeconds))s)")
                 }
             }
         }
@@ -208,7 +264,7 @@ public struct LakeshotSettingsView: View {
     }
 }
 
-/// Visual 3-step onboarding guiding users through macOS Screen Capture & Microphone TCC permissions effortlessly.
+/// Visual onboarding guiding users through macOS Screen Capture, Microphone, and optional Accessibility permissions.
 public struct OnboardingView: View {
     private let coordinator: LakeshotCoordinator
     private let onDone: () -> Void
@@ -219,7 +275,7 @@ public struct OnboardingView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -233,7 +289,7 @@ public struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Welcome to Lakeshot")
                         .font(.system(size: 20, weight: .bold))
-                    Text("Native, open-source screenshots & meeting recorder for Apple Silicon.")
+                    Text("Native, open-source screenshots & multi-window recorder for Apple Silicon.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
@@ -243,8 +299,8 @@ public struct OnboardingView: View {
 
             permissionStepRow(
                 step: "1",
-                title: "Screen & System Audio Capture",
-                subtitle: "Required for screenshots, window isolation, and per-app audio recording.",
+                title: "Screen & System Audio Capture (Required)",
+                subtitle: "Enables Retina screenshots, hidden-window picker, and per-app audio.",
                 isGranted: coordinator.permissionStatus.screenCaptureGranted,
                 buttonTitle: "Grant Screen Access"
             ) {
@@ -253,8 +309,8 @@ public struct OnboardingView: View {
 
             permissionStepRow(
                 step: "2",
-                title: "Microphone Input (Optional)",
-                subtitle: "Enable voice capture alongside internal app audio during meetings.",
+                title: "Microphone Voice Input (Recommended)",
+                subtitle: "Records your voice alongside Zoom, Meet, or system audio.",
                 isGranted: coordinator.permissionStatus.microphoneGranted,
                 buttonTitle: "Grant Microphone"
             ) {
@@ -263,11 +319,13 @@ public struct OnboardingView: View {
 
             permissionStepRow(
                 step: "3",
-                title: "Ready Out of the Box",
-                subtitle: "Use ⌃⇧4 for Area, ⌃⇧5 for Windows, ⌃⇧R for Recording, or click the Menu Bar icon.",
-                isGranted: true,
-                buttonTitle: "Ready"
-            ) {}
+                title: "Accessibility for Keystroke HUD (Optional)",
+                subtitle: "Only needed if you enable live typing & shortcut display during videos.",
+                isGranted: coordinator.permissionStatus.accessibilityGranted,
+                buttonTitle: "Enable Keystrokes"
+            ) {
+                coordinator.ensureAccessibilityForKeystrokes()
+            }
 
             Spacer()
 
@@ -286,7 +344,7 @@ public struct OnboardingView: View {
             }
         }
         .padding(24)
-        .frame(width: 520, height: 420)
+        .frame(width: 540, height: 460)
         .task {
             await coordinator.refreshSystemContext()
         }
@@ -338,7 +396,7 @@ public struct OnboardingView: View {
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
+                .fill(LakeshotTheme.elevatedControlFill)
         )
     }
 }
