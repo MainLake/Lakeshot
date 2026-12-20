@@ -176,6 +176,14 @@ public struct MenuBarPopoverView: View {
                 coordinator.openWindowCapturePicker(allowMultipleByDefault: true)
             }
 
+            LakeshotActionPill(
+                title: "Scrolling Capture",
+                subtitle: "Select an area, scroll down, get one long image",
+                systemImage: "arrow.down.to.line.compact"
+            ) {
+                coordinator.startScrollingCapture()
+            }
+
             HStack(spacing: 6) {
                 compactCaptureButton(
                     title: "Fullscreen",

@@ -8,6 +8,8 @@ public enum CaptureMode: String, Sendable, CaseIterable, Codable {
     case multiWindow
     case activeDisplay
     case allDisplays
+    /// Tall image stitched from a region while the user scrolls its content.
+    case scrolling
 }
 
 /// Multi-window arrangement style for both screenshots and multi-window video recordings.

@@ -19,6 +19,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     public var isRecordingVideo: Bool { recordingPhase == .recording }
     public private(set) var recordingElapsedSeconds = 0
     public private(set) var statusBannerMessage: String?
+    public private(set) var isScrollingCaptureActive = false
 
     /// Optional callback registered by the AppKit MenuBar agent so popovers close automatically before capturing.
     public var onDismissMenuPopover: (() -> Void)?
@@ -29,7 +30,9 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
     private let exportService: ClipboardAndExportServiceProtocol
     private let permissionService: PermissionServiceProtocol
     private let settingsRepository: SettingsRepositoryProtocol
+    private let scrollingCaptureEngine: ScrollingCaptureEngineProtocol?
 
+    private let scrollingOverlayController = ScrollingCaptureOverlayController()
     private let selectionController = FreezeFrameSelectionController()
     private let quickOverlayController = QuickAccessOverlayController()
     private let pinnedManager = PinnedScreenshotManager()
@@ -49,7 +52,8 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         recordingEngine: ScreenRecordingEngineProtocol,
         exportService: ClipboardAndExportServiceProtocol,
         permissionService: PermissionServiceProtocol,
-        settingsRepository: SettingsRepositoryProtocol
+        settingsRepository: SettingsRepositoryProtocol,
+        scrollingCaptureEngine: ScrollingCaptureEngineProtocol? = nil
     ) {
         self.captureUseCase = captureUseCase
         self.captureEngine = captureEngine
@@ -57,6 +61,7 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
         self.exportService = exportService
         self.permissionService = permissionService
         self.settingsRepository = settingsRepository
+        self.scrollingCaptureEngine = scrollingCaptureEngine
         self.settings = settingsRepository.loadSettings()
         super.init()
 
@@ -185,6 +190,133 @@ public final class LakeshotCoordinator: NSObject, NSWindowDelegate {
                 self.openOnboardingWindow()
             } catch {
                 self.presentTransientStatus(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Scrolling Capture Flow
+
+    /// Lets the user pick a region, then stitches what they scroll through it into one tall image.
+    public func startScrollingCapture() {
+        onDismissMenuPopover?()
+        guard let engine = scrollingCaptureEngine, !isScrollingCaptureActive else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .milliseconds(90))
+            do {
+                let snapshot = try await self.captureUseCase.prepareFreezeFrame()
+                self.selectionController.present(snapshot: snapshot, initialMode: .area) { [weak self] result in
+                    self?.beginScrollingCapture(for: result, snapshot: snapshot, engine: engine)
+                }
+            } catch LakeshotError.screenPermissionDenied {
+                self.openOnboardingWindow()
+            } catch {
+                self.presentTransientStatus(error.localizedDescription)
+            }
+        }
+    }
+
+    private func beginScrollingCapture(
+        for result: SelectionOverlayResult,
+        snapshot: FrozenDisplaySnapshot,
+        engine: ScrollingCaptureEngineProtocol
+    ) {
+        let selectedRect: CGRect
+        switch result {
+        case .area(let rect):
+            selectedRect = rect
+        case .singleWindow(let windowID):
+            guard let window = snapshot.visibleWindows.first(where: { $0.id == windowID }) else { return }
+            selectedRect = window.frame
+        case .multipleWindows:
+            presentTransientStatus("Scrolling Capture works with one area or one window")
+            return
+        case .cancelled:
+            return
+        }
+
+        // Selection rects are in points from the display's top-left corner, like ScreenCaptureKit's sourceRect.
+        let displayFrame = snapshot.displayFrame
+        let region = selectedRect.integral.intersection(CGRect(origin: .zero, size: displayFrame.size))
+        guard !region.isNull, region.width >= 40, region.height >= 40 else {
+            presentTransientStatus("Select a larger area for Scrolling Capture")
+            return
+        }
+
+        // Give focus back to the app being captured so keyboard scrolling keeps working there.
+        if let previousApp = NSWorkspace.shared.menuBarOwningApplication, previousApp != .current {
+            previousApp.activate()
+        }
+
+        isScrollingCaptureActive = true
+        scrollingOverlayController.present(
+            regionInScreen: CGRect(
+                x: displayFrame.minX + region.minX,
+                y: displayFrame.maxY - region.maxY,
+                width: region.width,
+                height: region.height
+            ),
+            screenFrame: displayFrame
+        ) { [weak self] action in
+            self?.endScrollingCapture(action, engine: engine)
+        }
+
+        let request = ScrollingCaptureRequest(
+            displayID: snapshot.displayID,
+            regionInDisplayPoints: region,
+            scaleFactor: snapshot.scaleFactor
+        )
+        let overlay = scrollingOverlayController
+        Task { [weak self] in
+            do {
+                try await engine.startScrollingCapture(request) { progress in
+                    Task { @MainActor in
+                        overlay.update(progress)
+                    }
+                }
+            } catch {
+                guard let self else { return }
+                self.scrollingOverlayController.dismiss()
+                self.isScrollingCaptureActive = false
+                if case LakeshotError.screenPermissionDenied = error {
+                    self.openOnboardingWindow()
+                } else {
+                    self.presentTransientStatus(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func endScrollingCapture(_ action: ScrollingCaptureOverlayAction, engine: ScrollingCaptureEngineProtocol) {
+        guard isScrollingCaptureActive else { return }
+        switch action {
+        case .cancel:
+            scrollingOverlayController.dismiss()
+            isScrollingCaptureActive = false
+            Task { await engine.cancelScrollingCapture() }
+        case .done:
+            scrollingOverlayController.showFinishing()
+            Task { [weak self] in
+                let artifact: CapturedArtifact?
+                let failureMessage: String?
+                do {
+                    artifact = try await engine.finishScrollingCapture()
+                    failureMessage = nil
+                } catch {
+                    artifact = nil
+                    failureMessage = error.localizedDescription
+                }
+                guard let self else { return }
+                self.scrollingOverlayController.dismiss()
+                self.isScrollingCaptureActive = false
+                if let artifact {
+                    if self.settings.copyToClipboardAutomatically {
+                        try? self.exportService.copyImageToClipboard(artifact)
+                    }
+                    self.presentPostCaptureExperience(for: artifact)
+                } else if let failureMessage {
+                    self.presentTransientStatus(failureMessage)
+                }
             }
         }
     }
