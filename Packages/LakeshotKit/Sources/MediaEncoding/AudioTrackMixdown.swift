@@ -28,7 +28,9 @@ enum AudioTrackMixdown {
         for track in videoTracks {
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
             output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { continue }
+            guard reader.canAdd(output) else {
+                throw LakeshotError.encodingFailed(reason: "Cannot read video for audio mixing.")
+            }
             reader.add(output)
 
             let formatHint = try await track.load(.formatDescriptions).first
@@ -84,7 +86,7 @@ enum AudioTrackMixdown {
         let job = MixdownJob(reader: reader, writer: writer, pumps: pumps)
         await job.run()
 
-        if reader.status == .failed || writer.status != .completed {
+        if reader.status != .completed || pumps.contains(where: { $0.appendFailed }) || writer.status != .completed {
             try? FileManager.default.removeItem(at: tempURL)
             throw reader.error ?? writer.error
                 ?? LakeshotError.encodingFailed(reason: "Audio mixing did not complete.")
@@ -99,6 +101,7 @@ private final class TrackPump: @unchecked Sendable {
     let output: AVAssetReaderOutput
     let input: AVAssetWriterInput
     private var finished = false
+    private(set) var appendFailed = false
 
     init(output: AVAssetReaderOutput, input: AVAssetWriterInput) {
         self.output = output
@@ -114,6 +117,7 @@ private final class TrackPump: @unchecked Sendable {
                 break
             }
             if !input.append(sample) {
+                appendFailed = true
                 reader.cancelReading()
                 finished = true
                 break
