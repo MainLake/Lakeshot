@@ -6,9 +6,137 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 import Metal
 
+/// Relates points on the rendered output (what the editor shows, after crop and backdrop) to points on
+/// the untouched source image, where every `AnnotationItem` stores its coordinates.
+/// All values are normalized 0...1 with a top-left origin.
+public struct AnnotationCanvasMapping: Sendable, Equatable {
+    /// Part of the source image that survives the crop.
+    public let sourceRect: CGRect
+    /// Where that part sits inside the rendered output (inset by the backdrop padding, if any).
+    public let contentRect: CGRect
+
+    public init(sourceRect: CGRect, contentRect: CGRect) {
+        self.sourceRect = sourceRect
+        self.contentRect = contentRect
+    }
+
+    public static let identity = AnnotationCanvasMapping(
+        sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+        contentRect: CGRect(x: 0, y: 0, width: 1, height: 1)
+    )
+
+    /// Output point → source point. Points on the backdrop margin snap to the nearest image edge.
+    public func toSource(_ point: CGPoint) -> CGPoint {
+        let qx = min(1, max(0, (point.x - contentRect.minX) / max(contentRect.width, .leastNonzeroMagnitude)))
+        let qy = min(1, max(0, (point.y - contentRect.minY) / max(contentRect.height, .leastNonzeroMagnitude)))
+        return CGPoint(
+            x: sourceRect.minX + qx * sourceRect.width,
+            y: sourceRect.minY + qy * sourceRect.height
+        )
+    }
+
+    /// Source point → output point (may fall outside 0...1 for items that were cropped away).
+    public func toOutput(_ point: CGPoint) -> CGPoint {
+        let qx = (point.x - sourceRect.minX) / max(sourceRect.width, .leastNonzeroMagnitude)
+        let qy = (point.y - sourceRect.minY) / max(sourceRect.height, .leastNonzeroMagnitude)
+        return CGPoint(
+            x: contentRect.minX + qx * contentRect.width,
+            y: contentRect.minY + qy * contentRect.height
+        )
+    }
+}
+
 /// GPU-assisted non-destructive vector, privacy filter, and Studio Backdrop renderer.
 public struct AnnotationRenderer: Sendable {
     public init() {}
+
+    // Lazy, shared and thread-safe. The Metal-backed context retains its device.
+    private static let ciContext: CIContext = {
+        let options: [CIContextOption: Any] = [.cacheIntermediates: false]
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: options)
+        }
+        return CIContext(options: options)
+    }()
+
+    // Keep the crop mapping and existing redactions stable until the gesture commits.
+    func dragBackground(baseImage: CGImage, items: [AnnotationItem], moving: AnnotationItem,
+                        backdrop: CanvasBackdropStyle, committed: CGImage) -> CGImage {
+        switch moving.tool {
+        case .crop, .blur, .pixelate, .smartErase:
+            return committed
+        default:
+            return render(baseImage: baseImage, items: items.filter { $0.id != moving.id }, backdrop: backdrop)
+        }
+    }
+
+    /// The moving item alone on a transparent canvas, so a drag only has to offset it.
+    /// Nil for items whose look depends on the pixels beneath them.
+    func dragLayer(baseImage: CGImage, items: [AnnotationItem], moving: AnnotationItem) -> CGImage? {
+        switch moving.tool {
+        case .crop, .blur, .pixelate, .smartErase, .selectMove:
+            return nil
+        default:
+            guard let empty = CGContext(
+                data: nil, width: baseImage.width, height: baseImage.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.makeImage() else { return nil }
+            return render(baseImage: empty, items: items.filter { $0.tool == .crop } + [moving])
+        }
+    }
+
+    /// Describes where the source image ends up inside the image `render` produces for the same inputs.
+    public func canvasMapping(
+        baseWidth: Int,
+        baseHeight: Int,
+        items: [AnnotationItem],
+        backdrop: CanvasBackdropStyle = .none
+    ) -> AnnotationCanvasMapping {
+        guard baseWidth > 0, baseHeight > 0 else { return .identity }
+        let w = CGFloat(baseWidth)
+        let h = CGFloat(baseHeight)
+        let visible = resolvedCropRect(items: items, width: baseWidth, height: baseHeight)
+            ?? CGRect(x: 0, y: 0, width: w, height: h)
+        let sourceRect = CGRect(
+            x: visible.minX / w,
+            y: visible.minY / h,
+            width: visible.width / w,
+            height: visible.height / h
+        )
+        guard backdrop != .none else {
+            return AnnotationCanvasMapping(sourceRect: sourceRect, contentRect: AnnotationCanvasMapping.identity.contentRect)
+        }
+        let padding = CGFloat(backdropPadding(contentWidth: Int(visible.width), contentHeight: Int(visible.height)))
+        let outW = visible.width + padding * 2
+        let outH = visible.height + padding * 2
+        return AnnotationCanvasMapping(
+            sourceRect: sourceRect,
+            contentRect: CGRect(
+                x: padding / outW,
+                y: padding / outH,
+                width: visible.width / outW,
+                height: visible.height / outH
+            )
+        )
+    }
+
+    /// Pixel rect (top-left origin) the last crop item keeps, or nil when there is no effective crop.
+    private func resolvedCropRect(items: [AnnotationItem], width: Int, height: Int) -> CGRect? {
+        guard let cropItem = items.last(where: { $0.tool == .crop }) else { return nil }
+        let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let cropRect = denormalizeRect(
+            cropItem.boundingRect,
+            width: CGFloat(width),
+            height: CGFloat(height),
+            flipY: false
+        ).integral.intersection(fullBounds)
+        guard cropRect.width > 12, cropRect.height > 12 else { return nil }
+        return cropRect
+    }
+
+    private func backdropPadding(contentWidth: Int, contentHeight: Int) -> Int {
+        max(64, Int(CGFloat(max(contentWidth, contentHeight)) * 0.065))
+    }
 
     /// Renders all annotation items and optional Studio Backdrop onto the full-resolution Retina CGImage.
     public func render(
@@ -23,16 +151,6 @@ public struct AnnotationRenderer: Sendable {
         let width = baseImage.width
         let height = baseImage.height
         let fullBounds = CGRect(x: 0, y: 0, width: width, height: height)
-
-        let metalDevice = MTLCreateSystemDefaultDevice()
-        let ciContext: CIContext = if let metalDevice {
-            CIContext(mtlDevice: metalDevice, options: [.cacheIntermediates: false])
-        } else {
-            CIContext(options: [.cacheIntermediates: false])
-        }
-        defer {
-            ciContext.clearCaches()
-        }
 
         var workingImage = baseImage
 
@@ -61,7 +179,7 @@ public struct AnnotationRenderer: Sendable {
                 let croppedPatch = filteredFull.cropped(to: rect)
                 ciBase = croppedPatch.composited(over: ciBase)
             }
-            if let rendered = ciContext.createCGImage(ciBase, from: fullBounds) {
+            if let rendered = Self.ciContext.createCGImage(ciBase, from: fullBounds) {
                 workingImage = rendered
             }
         }
@@ -109,6 +227,13 @@ public struct AnnotationRenderer: Sendable {
                     let path = CGPath(roundedRect: rect, cornerWidth: 4 * scale, cornerHeight: 4 * scale, transform: nil)
                     ctx.addPath(path)
                     ctx.fillPath()
+
+                case .redact:
+                    // Fully opaque, pixel-aligned fill: nothing of the covered text survives.
+                    ctx.setFillColor(
+                        CGColor(red: item.color.red, green: item.color.green, blue: item.color.blue, alpha: 1.0)
+                    )
+                    ctx.fill(rect.integral.intersection(fullBounds))
 
                 case .rectangle:
                     ctx.setStrokeColor(strokeColor)
@@ -176,17 +301,9 @@ public struct AnnotationRenderer: Sendable {
         }
 
         // Pass 3: Optional Crop
-        if let cropItem = items.last(where: { $0.tool == .crop }) {
-            let cropRect = denormalizeRect(
-                cropItem.boundingRect,
-                width: CGFloat(width),
-                height: CGFloat(height),
-                flipY: false
-            ).intersection(fullBounds)
-            if cropRect.width > 12, cropRect.height > 12,
-               let cropped = composited.cropping(to: cropRect) {
-                composited = cropped
-            }
+        if let cropRect = resolvedCropRect(items: items, width: width, height: height),
+           let cropped = composited.cropping(to: cropRect) {
+            composited = cropped
         }
 
         // Pass 4: Optional Studio Presentation Backdrop (Padding + Rounded Corners + Drop Shadow)
@@ -198,7 +315,7 @@ public struct AnnotationRenderer: Sendable {
     }
 
     private func applyStudioBackdrop(to image: CGImage, style: CanvasBackdropStyle) -> CGImage {
-        let padding = max(64, Int(CGFloat(max(image.width, image.height)) * 0.065))
+        let padding = backdropPadding(contentWidth: image.width, contentHeight: image.height)
         let outW = image.width + padding * 2
         let outH = image.height + padding * 2
         let colorSpace = CGColorSpaceCreateDeviceRGB()

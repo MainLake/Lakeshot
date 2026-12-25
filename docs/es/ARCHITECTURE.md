@@ -33,7 +33,7 @@ LakeshotApp (Target Ejecutable — Raíz de Composición e Inyección de Depende
 ## 3. Estrategias de Rendimiento Extremo
 
 ### 3.1 Selección de Área con Congelamiento Instantáneo (Freeze-Frame)
-Al presionar el atajo de captura por área, Lakeshot congela al instante la textura del monitor activo y pre-carga la geometría de las ventanas visibles (`CGWindowListCopyWindowInfo`) antes de mostrar el `NSPanel` sin bordes. La mira de precisión y la lupa a 120Hz leen directamente de la textura congelada sin latencia, permitiendo capturar incluso menús contextuales efímeros.
+Al presionar el atajo de captura por área, Lakeshot congela al instante la textura del monitor activo y pre-carga la geometría de las ventanas visibles (`CGWindowListCopyWindowInfo`) antes de mostrar el `NSPanel` sin bordes. La mira de precisión y la lupa en vivo leen directamente de la textura congelada sin latencia, permitiendo capturar incluso menús contextuales efímeros.
 
 ### 3.2 Video por Hardware y Audio Inteligente sin Desfase
 - **VideoToolbox en Apple Silicon:** Compresión en los Media Engines dedicados (`HEVC` con bitrate adaptativo que ahorra espacio durante diapositivas estáticas en conferencias largas, o `H.264` universal).

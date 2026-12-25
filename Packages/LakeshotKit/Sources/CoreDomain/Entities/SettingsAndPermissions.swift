@@ -5,12 +5,20 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
     public var defaultImageFormat: ImageExportFormat
     public var copyToClipboardAutomatically: Bool
     public var showQuickAccessOverlay: Bool
+    /// 0 keeps the preview on screen until it is closed.
     public var quickOverlayDurationSeconds: Double
     public var previewCorner: PreviewCornerPosition
     public var includeWindowShadow: Bool
     public var saveDirectoryPath: String
     public var playCaptureSound: Bool
     public var recording: RecordingConfiguration
+    /// Keeps recent captures on disk so they can be reopened after the preview card closes.
+    public var captureHistoryEnabled: Bool = true
+    public var captureHistoryMaxItems: Int = CaptureHistoryLimits.defaultMaxItems
+    public var captureHistoryMaxAgeDays: Int = CaptureHistoryLimits.defaultMaxAgeDays
+    public var hotkeys: HotkeyBindings
+    /// Last "Open at Login" choice; the system's own state (SMAppService) is the source of truth.
+    public var launchAtLogin: Bool
 
     public init(
         defaultImageFormat: ImageExportFormat = .png,
@@ -21,7 +29,12 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         includeWindowShadow: Bool = true,
         saveDirectoryPath: String = (NSSearchPathForDirectoriesInDomains(.desktopDirectory, .userDomainMask, true).first ?? NSHomeDirectory()),
         playCaptureSound: Bool = false,
-        recording: RecordingConfiguration = RecordingConfiguration()
+        recording: RecordingConfiguration = RecordingConfiguration(),
+        captureHistoryEnabled: Bool = true,
+        captureHistoryMaxItems: Int = CaptureHistoryLimits.defaultMaxItems,
+        captureHistoryMaxAgeDays: Int = CaptureHistoryLimits.defaultMaxAgeDays,
+        hotkeys: HotkeyBindings = HotkeyBindings(),
+        launchAtLogin: Bool = false
     ) {
         self.defaultImageFormat = defaultImageFormat
         self.copyToClipboardAutomatically = copyToClipboardAutomatically
@@ -32,6 +45,15 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
         self.saveDirectoryPath = saveDirectoryPath
         self.playCaptureSound = playCaptureSound
         self.recording = recording
+        self.captureHistoryEnabled = captureHistoryEnabled
+        self.captureHistoryMaxItems = captureHistoryMaxItems
+        self.captureHistoryMaxAgeDays = captureHistoryMaxAgeDays
+        self.hotkeys = hotkeys
+        self.launchAtLogin = launchAtLogin
+    }
+
+    public var captureHistoryLimits: CaptureHistoryLimits {
+        CaptureHistoryLimits(maxItems: captureHistoryMaxItems, maxAgeDays: captureHistoryMaxAgeDays)
     }
 }
 

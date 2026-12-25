@@ -41,8 +41,26 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         container.coordinator.onDismissMenuPopover = { [weak self] in
             self?.popover?.performClose(nil)
         }
+        NSApp.mainMenu = MainMenu.make(coordinator: container.coordinator)
         setupStatusBarItem()
         observeRecordingBadge()
+    }
+
+    /// Quitting, logging out or shutting down closes the video file first; otherwise it could not be opened.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let coordinator = container?.coordinator else { return .terminateNow }
+        if coordinator.hasUnsavedAnnotations {
+            coordinator.confirmDiscardingAnnotations { discard in
+                if discard { sender.terminate(nil) }
+            }
+            return .terminateCancel
+        }
+        guard coordinator.hasUnfinishedRecording else { return .terminateNow }
+        Task { @MainActor in
+            await coordinator.finishRecordingBeforeTermination()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     private func setupStatusBarItem() {
@@ -65,7 +83,11 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         guard let button = statusItem.button else { return }
 
         let hostingController = NSHostingController(
-            rootView: MenuBarPopoverView(coordinator: container.coordinator)
+            rootView: MenuBarPopoverView(
+                coordinator: container.coordinator,
+                // Room for the popover arrow and a small margin above the bottom edge.
+                maxHeight: (button.window?.screen ?? NSScreen.main).map { $0.visibleFrame.height - 24 } ?? .infinity
+            )
         )
         // Automatically sync NSPopover height to exact SwiftUI intrinsic size (idle vs recording)
         hostingController.sizingOptions = [.preferredContentSize]

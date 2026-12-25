@@ -1,4 +1,4 @@
-import AnnotationCanvas
+@testable import AnnotationCanvas
 import AppKit
 import AVFoundation
 import CoreDomain
@@ -15,7 +15,9 @@ import Testing
 
 @Suite("Lakeshot Feature Verification & Regression Tests")
 struct LakeshotFeatureVerificationTests {
-    @Test("Vision Offline OCR extracts accurate positional blocks AND copies plain text (never image) to clipboard")
+    @Test("Vision Offline OCR extracts accurate positional blocks AND copies plain text (never image) to clipboard",
+          .enabled(if: TestCapabilities.vision, "Vision OCR unavailable"),
+          .enabled(if: TestCapabilities.clipboard, "Named pasteboard unavailable"))
     func visionOCRPositionalExtractionAndClipboardIsolation() async throws {
         let uniquePB = NSPasteboard.Name("com.mainlake.lakeshot.test.ocr.\(UUID().uuidString)")
         let service = MacClipboardAndExportService(pasteboardName: uniquePB)
@@ -39,7 +41,7 @@ struct LakeshotFeatureVerificationTests {
 
         // Now run positional OCR & copy plain text
         let blocks = try await service.recognizeTextBlocksOffline(in: testImage)
-        #expect(blocks.count >= 3)
+        try #require(blocks.count >= 3)
 
         let combined = blocks.map(\.text).joined(separator: "\n")
         #expect(combined.uppercased().contains("LAKESHOT"))
@@ -57,7 +59,8 @@ struct LakeshotFeatureVerificationTests {
         #expect(NSImage(pasteboard: pb) == nil)
     }
 
-    @Test("OCR cropArea(copyToClipboard: false) never overwrites clipboard with screenshot image")
+    @Test("OCR cropArea(copyToClipboard: false) never overwrites clipboard with screenshot image",
+          .enabled(if: TestCapabilities.clipboard, "Named pasteboard unavailable"))
     func ocrCropDoesNotCopyImageToClipboard() async throws {
         let uniquePB = NSPasteboard.Name("com.mainlake.lakeshot.test.ocrcrop.\(UUID().uuidString)")
         let service = MacClipboardAndExportService(pasteboardName: uniquePB)
@@ -147,8 +150,17 @@ struct LakeshotFeatureVerificationTests {
         #expect(studioBackdropOut.height > 700)
     }
 
-    @Test("Hardware ImageIO exports valid PNG, JPEG, HEIC files and temporary Drag-and-Drop file")
-    func hardwareImageExportFormatsAndDragFile() throws {
+    @Test("ImageIO PNG and JPEG export and drag file")
+    func standardExports() throws {
+        try verifyExports([.png, .jpeg])
+    }
+
+    @Test("ImageIO HEIC export", .enabled(if: TestCapabilities.heic, "HEIC encoder unavailable"))
+    func heicExport() throws {
+        try verifyExports([.heic])
+    }
+
+    private func verifyExports(_ formats: [ImageExportFormat]) throws {
         let service = MacClipboardAndExportService()
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotExportTests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -156,7 +168,7 @@ struct LakeshotFeatureVerificationTests {
         let img = Self.makeSolidImage(width: 640, height: 480, red: 0.15, green: 0.55, blue: 0.95)
         let artifact = CapturedArtifact(image: img, mode: .singleWindow, suggestedFilename: "ExportCheck")
 
-        for format in ImageExportFormat.allCases {
+        for format in formats {
             let savedURL = try service.saveArtifact(artifact, format: format, directoryURL: tempDir)
             #expect(FileManager.default.fileExists(atPath: savedURL.path))
 
@@ -168,10 +180,12 @@ struct LakeshotFeatureVerificationTests {
         }
 
         let dragURL = try service.writeTemporaryDragFile(artifact, format: .png)
+        defer { try? FileManager.default.removeItem(at: dragURL) }
         #expect(FileManager.default.fileExists(atPath: dragURL.path))
     }
 
-    @Test("Apple Silicon MultiWindowStudioCompositor encodes simultaneous dual-window Side-by-Side HEVC video")
+    @Test("Apple Silicon MultiWindowStudioCompositor encodes simultaneous dual-window Side-by-Side HEVC video",
+          .enabled("HEVC MOV writer unavailable") { await TestCapabilities.video(.hevc, .mov, 1280, 720) })
     func multiWindowStudioCompositorProducesValidHEVCVideo() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotVideoTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -210,15 +224,15 @@ struct LakeshotFeatureVerificationTests {
 
         let asset = AVURLAsset(url: outputURL)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        #expect(videoTracks.count == 1)
+        try #require(videoTracks.count == 1)
 
         let naturalSize = try await videoTracks[0].load(.naturalSize)
         #expect(Int(naturalSize.width) == 1280)
         #expect(Int(naturalSize.height) == 720)
     }
 
-    @Test("All 8 recording resolution presets compute exact aspect-ratio-preserving even pixel dimensions & MP4 encoding")
-    func recordingResolutionPresetsAndMP4ContainerVerification() async throws {
+    @Test("All 8 recording resolution presets compute exact aspect-ratio-preserving even pixel dimensions")
+    func recordingResolutionPresets() {
         // Simulate a 16:9 Retina 5K screen (2560x1440 points @ 2.0x = 5120x2880 native pixels)
         let sourcePoints = CGSize(width: 2560, height: 1440)
         let scale: CGFloat = 2.0
@@ -260,7 +274,11 @@ struct LakeshotFeatureVerificationTests {
         #expect(custom.width % 2 == 0 && custom.height % 2 == 0)
         #expect(custom.width <= 1602 && custom.height <= 902)
 
-        // Verify hardware MP4 H.264 output at 540p compact resolution
+    }
+
+    @Test("H.264 MP4 output", .enabled("H.264 MP4 writer unavailable") { await TestCapabilities.video(.h264, .mp4, 960, 540) })
+    func mp4Container() async throws {
+        let config = RecordingConfiguration()
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotMP4Tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -291,30 +309,33 @@ struct LakeshotFeatureVerificationTests {
         try await writer.finishWriting()
         let mp4Asset = AVURLAsset(url: mp4URL)
         let tracks = try await mp4Asset.loadTracks(withMediaType: .video)
-        #expect(tracks.count == 1)
+        try #require(tracks.count == 1)
         let mp4Size = try await tracks[0].load(.naturalSize)
         #expect(Int(mp4Size.width) == 960 && Int(mp4Size.height) == 540)
+    }
+
+    @Test("Coordinator updates settings and refreshes permissions without registering hotkeys")
+    @MainActor
+    func coordinatorState() async {
+        let engine = DummyEngine(image: Self.makeSolidImage(width: 8, height: 8, red: 0, green: 0, blue: 0))
+        let service = MacClipboardAndExportService()
+        let repo = StaticSettingsRepo(LakeshotSettings())
+        let coordinator = LakeshotCoordinator(
+            captureUseCase: CaptureScreenUseCase(captureEngine: engine, exportService: service, settingsRepository: repo),
+            captureEngine: engine, recordingEngine: DummyRecorder(), exportService: service,
+            permissionService: DummyPermissionSvc(), settingsRepository: repo, startSystemIntegration: false
+        )
+        coordinator.updateSettings { $0.defaultImageFormat = .jpeg }
+        await coordinator.refreshSystemContext()
+        #expect(coordinator.settings.defaultImageFormat == .jpeg)
+        #expect(coordinator.permissionStatus.screenCaptureGranted)
+        #expect(coordinator.statusBannerMessage == nil)
     }
 
     @Test("MenuBarPopoverView dynamically adapts preferredContentSize with zero empty dead space")
     @MainActor
     func menuBarPopoverDynamicIntrinsicSizing() {
-        let dummyImg = Self.makeSolidImage(width: 400, height: 300, red: 0.2, green: 0.3, blue: 0.4)
-        let engine = DummyEngine(image: dummyImg)
-        let exportSvc = MacClipboardAndExportService(
-            pasteboardName: NSPasteboard.Name("com.mainlake.lakeshot.test.popover.\(UUID().uuidString)")
-        )
-        let repo = StaticSettingsRepo(LakeshotSettings())
-        let useCase = CaptureScreenUseCase(captureEngine: engine, exportService: exportSvc, settingsRepository: repo)
-        let coordinator = LakeshotCoordinator(
-            captureUseCase: useCase,
-            captureEngine: engine,
-            recordingEngine: DummyRecorder(),
-            exportService: exportSvc,
-            permissionService: DummyPermissionSvc(),
-            settingsRepository: repo
-        )
-
+        let coordinator = makeCoordinator()
         let hosting = NSHostingController(rootView: MenuBarPopoverView(coordinator: coordinator))
         hosting.sizingOptions = [.preferredContentSize]
         hosting.view.layoutSubtreeIfNeeded()
@@ -322,6 +343,82 @@ struct LakeshotFeatureVerificationTests {
         let fitting = hosting.view.fittingSize
         #expect(Int(fitting.width) == 356)
         #expect(fitting.height > 440 && fitting.height < 720)
+    }
+
+    @MainActor
+    private func makeCoordinator() -> LakeshotCoordinator {
+        let dummyImg = Self.makeSolidImage(width: 400, height: 300, red: 0.2, green: 0.3, blue: 0.4)
+        let engine = DummyEngine(image: dummyImg)
+        let exportSvc = MacClipboardAndExportService(
+            pasteboardName: NSPasteboard.Name("com.mainlake.lakeshot.test.popover.\(UUID().uuidString)")
+        )
+        let repo = StaticSettingsRepo(LakeshotSettings())
+        let useCase = CaptureScreenUseCase(captureEngine: engine, exportService: exportSvc, settingsRepository: repo)
+        return LakeshotCoordinator(
+            captureUseCase: useCase,
+            captureEngine: engine,
+            recordingEngine: DummyRecorder(),
+            exportService: exportSvc,
+            permissionService: DummyPermissionSvc(),
+            settingsRepository: repo,
+            startSystemIntegration: false
+        )
+    }
+
+    @Test("Closing settings and onboarding detaches the view and allows a fresh window")
+    @MainActor
+    func transientWindowsClose() throws {
+        let app = NSApplication.shared
+        let coordinator = makeCoordinator()
+        for open in [coordinator.openSettingsWindow, coordinator.openOnboardingWindow] {
+            open()
+            let first = try #require(app.windows.first { $0.delegate === coordinator })
+            first.close()
+            #expect(first.contentView == nil)
+            #expect(first.delegate == nil)
+            open()
+            let second = try #require(app.windows.first { $0.delegate === coordinator })
+            second.close()
+            #expect(first !== second)
+        }
+    }
+
+    @Test("Drag backgrounds omit moving vectors and preserve committed privacy filters")
+    func dragLayers() {
+        let renderer = AnnotationRenderer()
+        let image = Self.makeSolidImage(width: 2000, height: 800, red: 0.3, green: 0.5, blue: 0.6)
+        for tool in [AnnotationTool.rectangle, .blur, .pixelate, .smartErase, .crop] {
+            let item = AnnotationItem(tool: tool, startPoint: CGPoint(x: 0.2, y: 0.2),
+                                      endPoint: CGPoint(x: 0.7, y: 0.7))
+            let committed = renderer.render(baseImage: image, items: [item])
+            let background = renderer.dragBackground(baseImage: image, items: [item], moving: item,
+                                                      backdrop: .none, committed: committed)
+            if tool == .rectangle {
+                #expect(background === image)
+                #expect(committed !== image)
+                #expect(committed.width == 2000 && committed.height == 800)
+            } else {
+                #expect(background === committed)
+            }
+            #expect((renderer.dragLayer(baseImage: image, items: [item], moving: item) != nil) == (tool == .rectangle))
+        }
+    }
+
+    @Test("The drag layer matches the visible crop")
+    func dragLayerFollowsCrop() throws {
+        let image = Self.makeSolidImage(width: 1000, height: 800, red: 0.3, green: 0.5, blue: 0.6)
+        let crop = AnnotationItem(tool: .crop, startPoint: CGPoint(x: 0.1, y: 0.1), endPoint: CGPoint(x: 0.6, y: 0.6))
+        let box = AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 0.2, y: 0.2), endPoint: CGPoint(x: 0.4, y: 0.4))
+        let layer = try #require(AnnotationRenderer().dragLayer(baseImage: image, items: [crop, box], moving: box))
+        #expect(layer.width == 500 && layer.height == 400)
+    }
+
+    @Test("Dragging an annotation against an edge keeps its size")
+    func translateKeepsSize() {
+        var item = AnnotationItem(tool: .rectangle, startPoint: CGPoint(x: 0.6, y: 0.5), endPoint: CGPoint(x: 0.9, y: 0.7))
+        item.translate(dx: 0.8, dy: -0.9)
+        #expect(abs(item.boundingRect.width - 0.3) < 1e-9 && abs(item.boundingRect.height - 0.2) < 1e-9)
+        #expect(abs(item.boundingRect.maxX - 1) < 1e-9 && abs(item.boundingRect.minY) < 1e-9)
     }
 
     // MARK: - Synthetic Media Helpers

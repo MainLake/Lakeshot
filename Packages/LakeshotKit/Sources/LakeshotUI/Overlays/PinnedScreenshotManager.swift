@@ -16,6 +16,7 @@ public enum PinnedWindowAction: Sendable {
 /// Dragging anywhere on the image body repositions the window smoothly across monitors; edges resize proportionally.
 @MainActor
 public final class PinnedScreenshotManager {
+    private static let minimumSize = CGSize(width: 240, height: 60)
     private var activePanels: [UUID: NSPanel] = [:]
 
     public init() {}
@@ -24,19 +25,29 @@ public final class PinnedScreenshotManager {
         artifact: CapturedArtifact,
         onAction: @escaping @MainActor (CapturedArtifact, PinnedWindowAction) -> Void
     ) {
-        let pointWidth = max(240, min(680, CGFloat(artifact.pixelWidth) / artifact.scaleFactor))
-        let aspect = CGFloat(artifact.pixelHeight) / max(1, CGFloat(artifact.pixelWidth))
-        let pointHeight = pointWidth * aspect
+        unpin(id: artifact.id)
 
-        let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let origin = CGPoint(
-            x: screenFrame.maxX - pointWidth - 44,
-            y: screenFrame.maxY - pointHeight - 64
+        // Natural size, reduced so tall scrolling captures and 5K images still fit on a small display.
+        let visible = ScreenPlacement.activeVisibleFrame
+        let scale = max(1, artifact.scaleFactor)
+        let fitted = ScreenPlacement.aspectFit(
+            CGSize(width: CGFloat(artifact.pixelWidth) / scale, height: CGFloat(artifact.pixelHeight) / scale),
+            in: CGSize(width: min(680, visible.width * 0.6), height: visible.height * 0.75)
+        )
+        // Tiny or very narrow captures keep room for the controls.
+        let size = CGSize(width: max(Self.minimumSize.width, fitted.width), height: max(Self.minimumSize.height, fitted.height))
+        let cascade = CGFloat(activePanels.count % 8) * 26
+        let frame = ScreenPlacement.clamped(
+            CGRect(
+                origin: CGPoint(x: visible.maxX - size.width - 44 - cascade, y: visible.maxY - size.height - 44 - cascade),
+                size: size
+            ),
+            in: visible
         )
 
         let id = artifact.id
         let panel = NSPanel(
-            contentRect: CGRect(origin: origin, size: CGSize(width: pointWidth, height: pointHeight)),
+            contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel, .resizable],
             backing: .buffered,
             defer: false
@@ -45,7 +56,8 @@ public final class PinnedScreenshotManager {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.aspectRatio = CGSize(width: pointWidth, height: pointHeight)
+        panel.aspectRatio = size
+        panel.contentMinSize = CGSize(width: Self.minimumSize.width, height: Self.minimumSize.width * size.height / size.width)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let view = PinnedCardView(
@@ -64,9 +76,17 @@ public final class PinnedScreenshotManager {
             }
         )
 
-        panel.contentView = NSHostingView(rootView: view)
+        let hostingView = NSHostingView(rootView: view)
+        // The panel owns its size; the hover controls must never resize it.
+        hostingView.sizingOptions = []
+        panel.contentView = hostingView
         panel.orderFrontRegardless()
         activePanels[id] = panel
+    }
+
+    /// Keeps every pin reachable after a display is disconnected or changes resolution.
+    public func screenConfigurationDidChange() {
+        activePanels.values.forEach(ScreenPlacement.rescue)
     }
 
     public func unpin(id: UUID) {
@@ -94,76 +114,23 @@ private struct PinnedCardView: View {
                 Image(decorative: artifact.image, scale: artifact.scaleFactor)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(LakeshotTheme.accentPrimary, lineWidth: 2)
+                    )
 
                 // Clicking & dragging ANYWHERE on the pinned screenshot moves the window effortlessly!
                 WindowDragHandleView()
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(LakeshotTheme.accentPrimary, lineWidth: 2)
-            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // High-Contrast Solid Floating Control Bar on Hover
             if isHovered {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .help("Drag anywhere on image to move · Drag corners to resize")
-
-                    pinnedPillButton("Menu", icon: "rectangle.bottomhalf.inset.filled") {
-                        onTrigger(.returnToPreviewMenu)
-                    }
-                    .help("Return to Quick Preview Menu")
-
-                    pinnedPillButton("Edit", icon: "pencil") {
-                        onTrigger(.editInStudio)
-                    }
-                    .help("Open in Annotation Studio")
-
-                    pinnedPillButton(copiedFeedback ? "Copied" : "Copy", icon: "doc.on.doc") {
-                        copiedFeedback = true
-                        onTrigger(.copy)
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.4))
-                            copiedFeedback = false
-                        }
-                    }
-
-                    pinnedPillButton("Save", icon: "square.and.arrow.down") {
-                        onTrigger(.save)
-                    }
-
-                    Slider(value: $opacityLevel, in: 0.25...1.0)
-                        .frame(width: 58)
-                        .help("Adjust pinned transparency")
-                        .onChange(of: opacityLevel) { _, newVal in
-                            onOpacityChange(newVal)
-                        }
-
-                    Button {
-                        onClose()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(LakeshotTheme.recordingRed))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close pinned screenshot")
+                ViewThatFits(in: .horizontal) {
+                    controlBar(compact: false)
+                    controlBar(compact: true)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(LakeshotTheme.panelBackground.opacity(0.96))
-                )
-                .overlay(
-                    Capsule().strokeBorder(Color.primary.opacity(0.20), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.30), radius: 8, x: 0, y: 4)
-                .padding(8)
             }
         }
         .contextMenu {
@@ -181,13 +148,78 @@ private struct PinnedCardView: View {
         }
     }
 
-    private func pinnedPillButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func controlBar(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.secondary)
+                .help("Drag anywhere on image to move · Drag corners to resize")
+
+            pinnedPillButton("Menu", compact: compact, icon: "rectangle.bottomhalf.inset.filled") {
+                onTrigger(.returnToPreviewMenu)
+            }
+            .help("Return to Quick Preview Menu")
+
+            pinnedPillButton("Edit", compact: compact, icon: "pencil") {
+                onTrigger(.editInStudio)
+            }
+            .help("Open in Annotation Studio")
+
+            pinnedPillButton(copiedFeedback ? "Copied" : "Copy", compact: compact, icon: "doc.on.doc") {
+                copiedFeedback = true
+                onTrigger(.copy)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.4))
+                    copiedFeedback = false
+                }
+            }
+
+            pinnedPillButton("Save", compact: compact, icon: "square.and.arrow.down") {
+                onTrigger(.save)
+            }
+
+            if !compact {
+                Slider(value: $opacityLevel, in: 0.25...1.0)
+                    .frame(width: 58)
+                    .help("Adjust pinned transparency")
+                    .onChange(of: opacityLevel) { _, newVal in
+                        onOpacityChange(newVal)
+                    }
+            }
+
+            Button {
+                onClose()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(LakeshotTheme.recordingRed))
+            }
+            .buttonStyle(.plain)
+            .help("Close pinned screenshot")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            Capsule().fill(LakeshotTheme.panelBackground.opacity(0.96))
+        )
+        .overlay(
+            Capsule().strokeBorder(Color.primary.opacity(0.20), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.30), radius: 8, x: 0, y: 4)
+        .padding(8)
+    }
+
+    private func pinnedPillButton(_ title: String, compact: Bool, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                if !compact {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
@@ -199,5 +231,6 @@ private struct PinnedCardView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 }

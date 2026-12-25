@@ -108,7 +108,7 @@ public struct WindowStudioPickerView: View {
                 .padding(.vertical, 14)
                 .background(LakeshotTheme.panelBackground)
         }
-        .frame(minWidth: 860, minHeight: 580)
+        .frame(minWidth: 720, minHeight: 420)
     }
 
     private var headerBar: some View {
@@ -234,7 +234,7 @@ public struct WindowStudioPickerView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Text(win.title.isEmpty ? "Active Application Window" : win.title)
+                    Text(win.title.isEmpty ? "Untitled window" : win.title)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -348,16 +348,16 @@ public struct WindowStudioPickerView: View {
         case .screenshot:
             return allowMultiSelect ? "Select Windows to Capture & Arrange" : "Select a Window to Capture"
         case .videoRecording:
-            return "Select 1 or Multiple Windows to Record"
+            return "Select Windows to Record"
         }
     }
 
     private var headerSubtitle: String {
         switch intent {
         case .screenshot:
-            return "Works even for windows hidden behind full-screen or maximized apps. Click 1 or multiple cards below."
+            return "Windows behind other apps work too."
         case .videoRecording:
-            return "Pick 1 window for isolated recording, or 2+ windows for Side-by-Side Studio video or Separate ISO files for video editors."
+            return "Pick one window, or several to record them side by side or in separate files."
         }
     }
 
@@ -366,7 +366,7 @@ public struct WindowStudioPickerView: View {
             return "Click a window card above to select it"
         }
         if selectedIDs.count == 1 {
-            return "1 window selected (isolated from overlapping windows)"
+            return "1 window selected"
         }
         return "\(selectedIDs.count) windows selected in order (#1 → #\(selectedIDs.count))"
     }
@@ -376,7 +376,7 @@ public struct WindowStudioPickerView: View {
         case .screenshot:
             return selectedIDs.count >= 2 ? "Capture \(selectedIDs.count) Arranged Windows" : "Capture Selected Window"
         case .videoRecording:
-            return selectedIDs.count >= 2 ? "Start Multi-Window Recording (\(selectedIDs.count))" : "Start Window Recording"
+            return selectedIDs.count >= 2 ? "Record \(selectedIDs.count) Windows" : "Record Window"
         }
     }
 

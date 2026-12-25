@@ -7,24 +7,34 @@ import SwiftUI
 public struct AnnotationStudioView: View {
     private let originalArtifact: CapturedArtifact
     private let onComplete: (CapturedArtifact, AnnotationCompletionAction) -> Void
+    private let sensitiveRegionScanner: SensitiveRegionScanner?
+    private let onEditedChange: (Bool) -> Void
 
-    @State private var selectedTool: AnnotationTool = .arrow
+    @State private var selectedTool: AnnotationTool
     @State private var selectedColor: RGBAColor = .coralRed
     @State private var strokeThickness: CGFloat = 3.5
     @State private var backdropStyle: CanvasBackdropStyle = .none
     @State private var items: [AnnotationItem] = []
-    @State private var redoStack: [AnnotationItem] = []
+    /// Whole-document snapshots, so undo also reverts moves, recolors, deletions and Reset.
+    @State private var history = AnnotationHistory()
     @State private var selectedItemID: UUID?
-    @State private var isDraggingExistingItem = false
+    @State private var dragBackground: CGImage?
+    @State private var dragLayer: CGImage?
+    @State private var dragOffset: CGSize = .zero
+    @GestureState private var gestureActive = false
     @State private var lastDragNormalized: CGPoint?
     @State private var activeDraft: AnnotationItem?
-    @State private var nextStepNumber: Int = 1
     @State private var customTextInput: String = "Important"
     @State private var selectedEmoji: String = "🔥"
     @State private var renderedPreview: CGImage
+    /// Mapping frozen for the duration of one drag so the gesture stays stable while the preview re-renders.
+    @State private var gestureMapping: AnnotationCanvasMapping?
 
     private let renderer = AnnotationRenderer()
-    private let colorPalette: [RGBAColor] = [.coralRed, .lakeBlue, .emerald, .amber, .inkBlack, .pureWhite]
+    private let colorPalette: [(name: String, color: RGBAColor)] = [
+        ("Red", .coralRed), ("Blue", .lakeBlue), ("Green", .emerald),
+        ("Amber", .amber), ("Black", .inkBlack), ("White", .pureWhite)
+    ]
     private let quickEmojis: [String] = ["🔥", "✅", "⚠️", "👀", "🚀", "💡", "❤️", "🎯"]
 
     public enum AnnotationCompletionAction: Sendable {
@@ -37,10 +47,16 @@ public struct AnnotationStudioView: View {
 
     public init(
         artifact: CapturedArtifact,
+        initialTool: AnnotationTool = .arrow,
+        sensitiveRegionScanner: SensitiveRegionScanner? = nil,
+        onEditedChange: @escaping (Bool) -> Void = { _ in },
         onComplete: @escaping (CapturedArtifact, AnnotationCompletionAction) -> Void
     ) {
         self.originalArtifact = artifact
+        self.sensitiveRegionScanner = sensitiveRegionScanner
+        self.onEditedChange = onEditedChange
         self.onComplete = onComplete
+        self._selectedTool = State(initialValue: initialTool)
         self._renderedPreview = State(initialValue: artifact.image)
     }
 
@@ -71,16 +87,20 @@ public struct AnnotationStudioView: View {
                     )
 
                     ZStack {
-                        Image(decorative: renderedPreview, scale: 1.0)
+                        Image(decorative: dragBackground ?? renderedPreview, scale: 1.0)
                             .resizable()
                             .interpolation(.high)
                             .frame(width: fittedSize.width, height: fittedSize.height)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .shadow(color: .black.opacity(0.45), radius: 22, x: 0, y: 12)
 
-                        if backdropStyle == .none,
-                           let selID = selectedItemID,
+                        if let selID = selectedItemID,
                            let selItem = items.first(where: { $0.id == selID }) {
+                            if dragBackground != nil {
+                                dragPreview(item: selItem, canvasSize: fittedSize)
+                                    .frame(width: fittedSize.width, height: fittedSize.height)
+                                    .clipped()
+                            }
                             selectionHighlightOverlay(item: selItem, canvasSize: fittedSize)
                                 .frame(width: fittedSize.width, height: fittedSize.height)
                         }
@@ -93,6 +113,9 @@ public struct AnnotationStudioView: View {
                     .frame(width: fittedSize.width, height: fittedSize.height)
                     .contentShape(Rectangle())
                     .gesture(canvasGesture(canvasSize: fittedSize))
+                    .onChange(of: gestureActive) { _, active in
+                        if !active { finishDrag() }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -104,14 +127,16 @@ public struct AnnotationStudioView: View {
                 .padding(.vertical, 11)
                 .background(LakeshotTheme.panelBackground)
         }
-        .frame(minWidth: 960, minHeight: 640)
+        .frame(minWidth: 900, minHeight: 440)
+        .background(UndoKeyHandler(onUndo: undo, onRedo: redo))
+        .onChange(of: !items.isEmpty || backdropStyle != .none) { _, edited in onEditedChange(edited) }
     }
 
     // MARK: - Top Primary Tool Bar
 
     private var primaryToolStrip: some View {
         HStack(spacing: 6) {
-            ForEach(AnnotationTool.allCases, id: \.self) { tool in
+            ForEach(AnnotationTool.toolbarCases, id: \.self) { tool in
                 let isActive = selectedTool == tool
                 Button {
                     selectedTool = tool
@@ -123,7 +148,7 @@ public struct AnnotationStudioView: View {
                             .font(.system(size: 10, weight: .semibold))
                     }
                     .foregroundStyle(isActive ? .white : .primary)
-                    .frame(width: 54, height: 42)
+                    .frame(minWidth: 44, idealWidth: 54, maxWidth: 54, minHeight: 42, maxHeight: 42)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(isActive ? LakeshotTheme.accentPrimary : LakeshotTheme.elevatedControlFill)
@@ -148,26 +173,30 @@ public struct AnnotationStudioView: View {
                 } label: {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                 }
-                .disabled(items.isEmpty)
+                .help("Undo (⌘Z)")
+                .disabled(!history.canUndo)
 
                 Button {
                     redo()
                 } label: {
                     Label("Redo", systemImage: "arrow.uturn.forward")
                 }
-                .disabled(redoStack.isEmpty)
+                .help("Redo (⇧⌘Z)")
+                .disabled(!history.canRedo)
 
                 if !items.isEmpty {
                     Button(role: .destructive) {
+                        history.record(items)
                         items.removeAll()
                         selectedItemID = nil
-                        nextStepNumber = 1
                         refreshPreview()
                     } label: {
                         Text("Reset")
                     }
                 }
             }
+            .labelStyle(.iconOnly)
+            .fixedSize()
         }
     }
 
@@ -177,25 +206,26 @@ public struct AnnotationStudioView: View {
         HStack(spacing: 14) {
             // Color Swatches
             HStack(spacing: 7) {
-                Text("Color:")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                ForEach(Array(colorPalette.enumerated()), id: \.offset) { _, color in
-                    Circle()
-                        .fill(Color(red: color.red, green: color.green, blue: color.blue))
-                        .frame(width: 20, height: 20)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(
-                                    selectedColor == color ? LakeshotTheme.accentPrimary : Color.primary.opacity(0.28),
-                                    lineWidth: selectedColor == color ? 2.5 : 1
-                                )
-                        )
-                        .onTapGesture {
-                            selectedColor = color
-                            updateSelectedItemColor(color)
-                        }
+                ForEach(colorPalette, id: \.name) { name, color in
+                    Button {
+                        selectedColor = color
+                        updateSelectedItemColor(color)
+                    } label: {
+                        Circle()
+                            .fill(Color(red: color.red, green: color.green, blue: color.blue))
+                            .frame(width: 20, height: 20)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        selectedColor == color ? LakeshotTheme.accentPrimary : Color.primary.opacity(0.28),
+                                        lineWidth: selectedColor == color ? 2.5 : 1
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(name)
+                    .accessibilityLabel("\(name) color")
+                    .accessibilityAddTraits(selectedColor == color ? .isSelected : [])
                 }
             }
 
@@ -203,19 +233,55 @@ public struct AnnotationStudioView: View {
 
             // Size / Thickness Picker
             HStack(spacing: 6) {
-                Text("Size:")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Picker("", selection: $strokeThickness) {
+                Picker("Size", selection: $strokeThickness) {
                     Text("Thin").tag(CGFloat(2.2))
                     Text("Medium").tag(CGFloat(3.5))
                     Text("Bold").tag(CGFloat(5.5))
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .frame(width: 165)
             }
 
+            // Scrolls on small displays instead of forcing a wider window.
+            ScrollView(.horizontal, showsIndicators: false) {
+                toolOptions
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .frame(maxWidth: .infinity, maxHeight: 32)
+            .layoutPriority(-1)
+
+            if let sensitiveRegionScanner {
+                AutoRedactButton(image: originalArtifact.image, existingItems: items, scanner: sensitiveRegionScanner) { newItems in
+                    history.record(items)
+                    items.append(contentsOf: newItems)
+                    refreshPreview()
+                }
+                Divider().frame(height: 20)
+            }
+
+            // Studio Backdrop Beautifier
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LakeshotTheme.accentPrimary)
+                Picker("Frame:", selection: $backdropStyle) {
+                    ForEach(CanvasBackdropStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .help("Background frame")
+                .frame(width: 165)
+                .onChange(of: backdropStyle) { _, _ in
+                    refreshPreview()
+                }
+            }
+        }
+    }
+
+    private var toolOptions: some View {
+        HStack(spacing: 14) {
             if selectedTool == .emoji {
                 Divider().frame(height: 20)
                 HStack(spacing: 4) {
@@ -243,40 +309,29 @@ public struct AnnotationStudioView: View {
                         .frame(width: 190)
                         .onChange(of: customTextInput) { _, newValue in
                             if let selID = selectedItemID,
-                               let idx = items.firstIndex(where: { $0.id == selID && $0.tool == .text }) {
+                               let idx = items.firstIndex(where: { $0.id == selID && $0.tool == .text }),
+                               items[idx].textPayload != newValue {
+                                history.record(items, coalescing: "text-\(selID)")
                                 items[idx].textPayload = newValue.isEmpty ? "Note" : newValue
                                 refreshPreview()
                             }
                         }
                 }
-            } else if selectedTool == .selectMove, let selID = selectedItemID {
+            }
+            if let selID = selectedItemID {
                 Divider().frame(height: 20)
                 Button(role: .destructive) {
+                    history.record(items)
                     items.removeAll { $0.id == selID }
                     selectedItemID = nil
                     refreshPreview()
                 } label: {
-                    Label("Delete Selected Layer", systemImage: "trash")
+                    Label("Delete", systemImage: "trash")
                 }
                 .controlSize(.small)
-            }
-
-            Spacer()
-
-            // Studio Backdrop Beautifier
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles.rectangle.stack")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LakeshotTheme.accentPrimary)
-                Picker("Frame:", selection: $backdropStyle) {
-                    ForEach(CanvasBackdropStyle.allCases, id: \.self) { style in
-                        Text(style.displayName).tag(style)
-                    }
-                }
-                .frame(width: 165)
-                .onChange(of: backdropStyle) { _, _ in
-                    refreshPreview()
-                }
+                .help("Delete the selected annotation (⌫)")
+                // While typing a label, Delete belongs to the text field.
+                .keyboardShortcut(selectedTool == .text ? nil : KeyboardShortcut(.delete, modifiers: []))
             }
         }
     }
@@ -311,7 +366,7 @@ public struct AnnotationStudioView: View {
                 finalize(.shareAirDrop)
             }
 
-            Button("Save File...") {
+            Button("Save") {
                 finalize(.saveToDisk)
             }
 
@@ -331,35 +386,53 @@ public struct AnnotationStudioView: View {
 
     private func canvasGesture(canvasSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($gestureActive) { _, active, _ in active = true }
             .onChanged { value in
-                let startNorm = normalize(point: value.startLocation, in: canvasSize)
-                let currentNorm = normalize(point: value.location, in: canvasSize)
+                // The preview shows the image after crop and backdrop, but items live in source-image
+                // coordinates, so convert what the pointer touches back to the source image.
+                let mapping = gestureMapping ?? currentMapping
+                if gestureMapping == nil {
+                    gestureMapping = mapping
+                }
+                let startNorm = mapping.toSource(normalize(point: value.startLocation, in: canvasSize))
+                let currentNorm = mapping.toSource(normalize(point: value.location, in: canvasSize))
 
                 // Direct Drag-to-Move on any existing Text / Emoji / Step badge (or any item in Move mode)!
                 if lastDragNormalized == nil && activeDraft == nil {
                     if selectedTool == .selectMove, let hitID = hitTestAnnotation(at: startNorm) {
                         selectedItemID = hitID
-                        isDraggingExistingItem = true
                         lastDragNormalized = startNorm
                         syncTextInspectorIfNeeded(for: hitID)
                     } else if (selectedTool == .text || selectedTool == .emoji || selectedTool == .stepCounter),
                               let hitID = hitTestPointItem(at: startNorm) {
                         selectedItemID = hitID
-                        isDraggingExistingItem = true
                         lastDragNormalized = startNorm
                         syncTextInspectorIfNeeded(for: hitID)
                     }
                 }
 
-                if isDraggingExistingItem {
+                if lastDragNormalized != nil {
                     if let selID = selectedItemID,
                        let prev = lastDragNormalized,
                        let index = items.firstIndex(where: { $0.id == selID }) {
+                        guard currentNorm != prev else { return }
+                        if dragBackground == nil {
+                            history.record(items)
+                            dragLayer = renderer.dragLayer(
+                                baseImage: originalArtifact.image, items: items, moving: items[index]
+                            )
+                            dragBackground = renderer.dragBackground(
+                                baseImage: originalArtifact.image, items: items, moving: items[index],
+                                backdrop: backdropStyle, committed: renderedPreview
+                            )
+                        }
                         let dx = currentNorm.x - prev.x
                         let dy = currentNorm.y - prev.y
+                        let before = items[index].startPoint
                         items[index].translate(dx: dx, dy: dy)
+                        dragOffset.width += items[index].startPoint.x - before.x
+                        dragOffset.height += items[index].startPoint.y - before.y
                         lastDragNormalized = currentNorm
-                        refreshPreview()
                     }
                     return
                 }
@@ -390,22 +463,32 @@ public struct AnnotationStudioView: View {
                 }
             }
             .onEnded { _ in
-                if isDraggingExistingItem || selectedTool == .selectMove {
-                    isDraggingExistingItem = false
-                    lastDragNormalized = nil
-                    return
-                }
+                defer { finishDrag() }
+                if lastDragNormalized != nil || selectedTool == .selectMove { return }
 
                 guard let draft = activeDraft else { return }
                 activeDraft = nil
+                // A plain click with a shape tool would add an invisible layer (and hide an earlier crop).
+                guard draft.isVisible(inImageOfWidth: originalArtifact.image.width, height: originalArtifact.image.height) else {
+                    return
+                }
+                history.record(items)
                 items.append(draft)
                 selectedItemID = draft.id
-                redoStack.removeAll()
-                if draft.tool == .stepCounter {
-                    nextStepNumber += 1
-                }
                 refreshPreview()
             }
+    }
+
+    private func finishDrag() {
+        gestureMapping = nil
+        lastDragNormalized = nil
+        activeDraft = nil
+        if dragBackground != nil {
+            dragBackground = nil
+            dragLayer = nil
+            dragOffset = .zero
+            refreshPreview()
+        }
     }
 
     private func hitTestPointItem(at normPoint: CGPoint) -> UUID? {
@@ -439,18 +522,22 @@ public struct AnnotationStudioView: View {
         guard selectedTool == .selectMove,
               let selID = selectedItemID,
               let idx = items.firstIndex(where: { $0.id == selID }) else { return }
+        history.record(items)
         items[idx].color = color
         refreshPreview()
     }
 
     @ViewBuilder
     private func selectionHighlightOverlay(item: AnnotationItem, canvasSize: CGSize) -> some View {
+        let mapping = gestureMapping ?? currentMapping
         let box = item.boundingRect
+        let topLeft = mapping.toOutput(CGPoint(x: box.minX, y: box.minY))
+        let bottomRight = mapping.toOutput(CGPoint(x: box.maxX, y: box.maxY))
         let rect = CGRect(
-            x: box.minX * canvasSize.width,
-            y: box.minY * canvasSize.height,
-            width: box.width * canvasSize.width,
-            height: box.height * canvasSize.height
+            x: topLeft.x * canvasSize.width,
+            y: topLeft.y * canvasSize.height,
+            width: (bottomRight.x - topLeft.x) * canvasSize.width,
+            height: (bottomRight.y - topLeft.y) * canvasSize.height
         ).insetBy(dx: -6, dy: -6)
 
         Canvas { context, _ in
@@ -463,11 +550,33 @@ public struct AnnotationStudioView: View {
         .allowsHitTesting(false)
     }
 
+    /// Moves the pre-rendered layer of the dragged item; other tools fall back to the outline overlay.
+    @ViewBuilder
+    private func dragPreview(item: AnnotationItem, canvasSize: CGSize) -> some View {
+        if let dragLayer {
+            let mapping = gestureMapping ?? currentMapping
+            let content = CGSize(width: mapping.contentRect.width * canvasSize.width,
+                                 height: mapping.contentRect.height * canvasSize.height)
+            Image(decorative: dragLayer, scale: 1.0)
+                .resizable()
+                .frame(width: content.width, height: content.height)
+                .position(
+                    x: mapping.contentRect.midX * canvasSize.width + dragOffset.width / mapping.sourceRect.width * content.width,
+                    y: mapping.contentRect.midY * canvasSize.height + dragOffset.height / mapping.sourceRect.height * content.height
+                )
+        } else {
+            draftOverlay(draft: item, canvasSize: canvasSize)
+        }
+    }
+
     @ViewBuilder
     private func draftOverlay(draft: AnnotationItem, canvasSize: CGSize) -> some View {
+        let mapping = gestureMapping ?? currentMapping
+        let startOut = mapping.toOutput(draft.startPoint)
+        let endOut = mapping.toOutput(draft.endPoint)
         Canvas { context, size in
-            let p1 = CGPoint(x: draft.startPoint.x * size.width, y: draft.startPoint.y * size.height)
-            let p2 = CGPoint(x: draft.endPoint.x * size.width, y: draft.endPoint.y * size.height)
+            let p1 = CGPoint(x: startOut.x * size.width, y: startOut.y * size.height)
+            let p2 = CGPoint(x: endOut.x * size.width, y: endOut.y * size.height)
             let rect = CGRect(
                 x: min(p1.x, p2.x),
                 y: min(p1.y, p2.y),
@@ -486,7 +595,7 @@ public struct AnnotationStudioView: View {
                     with: .color(strokeColor.opacity(draft.tool == .highlighter ? 0.4 : 0.95)),
                     lineWidth: draft.tool == .highlighter ? 18 : draft.strokeWidth
                 )
-            case .rectangle, .blur, .pixelate, .smartErase, .crop:
+            case .rectangle, .blur, .pixelate, .smartErase, .crop, .redact:
                 let path = Path(roundedRect: rect, cornerRadius: 6)
                 context.stroke(
                     path,
@@ -508,21 +617,23 @@ public struct AnnotationStudioView: View {
         .allowsHitTesting(false)
     }
 
+    private var nextStepNumber: Int {
+        (items.filter { $0.tool == .stepCounter }.compactMap(\.stepIndex).max() ?? 0) + 1
+    }
+
     private func undo() {
-        guard let last = items.popLast() else { return }
-        redoStack.append(last)
-        if last.tool == .stepCounter {
-            nextStepNumber = max(1, nextStepNumber - 1)
-        }
-        refreshPreview()
+        guard let previous = history.undo(current: items) else { return }
+        restore(previous)
     }
 
     private func redo() {
-        guard let item = redoStack.popLast() else { return }
-        items.append(item)
-        if item.tool == .stepCounter {
-            nextStepNumber += 1
-        }
+        guard let next = history.redo(current: items) else { return }
+        restore(next)
+    }
+
+    private func restore(_ restored: [AnnotationItem]) {
+        items = restored
+        if !restored.contains(where: { $0.id == selectedItemID }) { selectedItemID = nil }
         refreshPreview()
     }
 
@@ -547,6 +658,16 @@ public struct AnnotationStudioView: View {
             suggestedFilename: originalArtifact.suggestedFilename
         )
         onComplete(updated, action)
+    }
+
+    /// How the preview currently on screen relates to the source image.
+    private var currentMapping: AnnotationCanvasMapping {
+        renderer.canvasMapping(
+            baseWidth: originalArtifact.image.width,
+            baseHeight: originalArtifact.image.height,
+            items: items,
+            backdrop: backdropStyle
+        )
     }
 
     private func normalize(point: CGPoint, in size: CGSize) -> CGPoint {

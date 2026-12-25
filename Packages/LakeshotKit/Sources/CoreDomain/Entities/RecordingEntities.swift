@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Audio routing options for screen recording (meetings, lectures, tutorials).
-public enum SystemAudioFilter: Sendable, Equatable, Codable {
+public enum SystemAudioFilter: Sendable, Hashable, Codable {
     case muted
     case entireSystem
     case specificApplication(bundleIdentifier: String, displayName: String)
@@ -16,9 +16,9 @@ public enum AudioTrackMixMode: String, Sendable, CaseIterable, Codable {
     public var displayName: String {
         switch self {
         case .smartMixSingleTrack:
-            return "Smart Mix (Ready-to-Play Audio)"
+            return "One mixed track (plays everywhere)"
         case .separateTracks:
-            return "Pro Multi-Track (Separate System & Mic Tracks)"
+            return "Separate system and microphone tracks"
         }
     }
 }
@@ -32,11 +32,11 @@ public enum MultiWindowRecordingOutputMode: String, Sendable, CaseIterable, Coda
     public var displayName: String {
         switch self {
         case .composedSingleVideo:
-            return "Composed Studio Video (1 Ready-to-Share File)"
+            return "One combined video"
         case .separateISOVideos:
-            return "Separate ISO Files (1 Independent File per Window for Video Editors)"
+            return "One file per window"
         case .bothComposedAndSeparate:
-            return "Both (Composed Studio File + Separate ISO Window Files)"
+            return "Combined video and one file per window"
         }
     }
 
@@ -62,14 +62,14 @@ public enum RecordingResolutionPreset: String, Sendable, CaseIterable, Codable {
 
     public var displayName: String {
         switch self {
-        case .nativeRetina: return "Native Retina (Full 100% Display Pixels)"
+        case .nativeRetina: return "Native (every pixel of the display)"
         case .uhd4K: return "4K UHD (Up to 3840 × 2160)"
         case .qhd1440p: return "2K QHD (Up to 2560 × 1440)"
         case .fhd1080p: return "1080p Full HD (Up to 1920 × 1080)"
-        case .hd720p: return "720p HD (Up to 1280 × 720 · Meetings)"
-        case .compact540p: return "540p Compact (Up to 960 × 540 · Ultra Light)"
-        case .logical1x: return "Standard 1x (50% Retina Point Size)"
-        case .customDimensions: return "Custom Resolution (User Defined W × H)"
+        case .hd720p: return "720p HD (Up to 1280 × 720)"
+        case .compact540p: return "540p (Up to 960 × 540)"
+        case .logical1x: return "Standard 1x (half of Retina)"
+        case .customDimensions: return "Custom…"
         }
     }
 
@@ -113,10 +113,10 @@ public enum RecordingQualityPreset: String, Sendable, CaseIterable, Codable {
 
     public var displayName: String {
         switch self {
-        case .studioUltra: return "Studio Ultra (Maximum Crispness)"
-        case .balancedHigh: return "Balanced High (Recommended Default)"
-        case .standardMedium: return "Standard (Balanced File Size)"
-        case .meetingEconomy: return "Meeting Saver (Smallest File Size for Long Calls)"
+        case .studioUltra: return "Maximum"
+        case .balancedHigh: return "High (recommended)"
+        case .standardMedium: return "Standard"
+        case .meetingEconomy: return "Small files (long calls)"
         }
     }
 
@@ -139,8 +139,8 @@ public enum VideoContainerFormat: String, Sendable, CaseIterable, Codable {
 
     public var displayName: String {
         switch self {
-        case .mov: return "QuickTime (.mov — Best for macOS & Multi-Track Editors)"
-        case .mp4: return "MPEG-4 (.mp4 — Universal Web, Windows & Mobile)"
+        case .mov: return "QuickTime (.mov)"
+        case .mp4: return "MPEG-4 (.mp4, plays everywhere)"
         }
     }
 }
@@ -169,8 +169,8 @@ public enum HardwareVideoCodec: String, Sendable, CaseIterable, Codable {
 
     public var displayName: String {
         switch self {
-        case .hevc: return "HEVC / H.265 (Compact Size, Apple Silicon Optimized)"
-        case .h264: return "H.264 (Universal Compatibility)"
+        case .hevc: return "HEVC (smaller files)"
+        case .h264: return "H.264 (plays everywhere)"
         }
     }
 }
@@ -178,7 +178,9 @@ public enum HardwareVideoCodec: String, Sendable, CaseIterable, Codable {
 /// Target scope for a screen recording session.
 public enum RecordingTarget: Sendable, Equatable {
     case fullDisplay
-    case area(CGRect)
+    /// `rect` is in points relative to the top-left of the display identified by `displayID`
+    /// (nil = the display under the pointer when recording starts).
+    case area(CGRect, displayID: UInt32? = nil)
     case singleWindow(UInt32)
     case multipleWindows(
         windowIDs: [UInt32],
@@ -233,6 +235,10 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
     public var showKeystrokeHUD: Bool
     public var keystrokeHUDPosition: KeystrokeHUDPosition
     public var multiWindowOutputMode: MultiWindowRecordingOutputMode
+    /// Seconds shown on screen before recording starts. 0 starts at once.
+    public var countdownSeconds: Int
+
+    public static let supportedCountdowns: [Int] = [0, 3, 5]
 
     public init(
         resolutionPreset: RecordingResolutionPreset = .nativeRetina,
@@ -250,7 +256,8 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
         animateMouseClicks: Bool = true,
         showKeystrokeHUD: Bool = false,
         keystrokeHUDPosition: KeystrokeHUDPosition = .bottomCenter,
-        multiWindowOutputMode: MultiWindowRecordingOutputMode = .composedSingleVideo
+        multiWindowOutputMode: MultiWindowRecordingOutputMode = .composedSingleVideo,
+        countdownSeconds: Int = 0
     ) {
         self.resolutionPreset = resolutionPreset
         self.customMaxWidth = customMaxWidth
@@ -268,6 +275,7 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
         self.showKeystrokeHUD = showKeystrokeHUD
         self.keystrokeHUDPosition = keystrokeHUDPosition
         self.multiWindowOutputMode = multiWindowOutputMode
+        self.countdownSeconds = countdownSeconds
     }
 
     /// Computes exact hardware-safe (even-pixel, aspect-ratio-preserving) video dimensions for any screen, area, or window.
@@ -345,5 +353,22 @@ public struct RecordingConfiguration: Sendable, Equatable, Codable {
     private static func makeEven(_ value: Int) -> Int {
         let clamped = max(64, value)
         return clamped - (clamped % 2)
+    }
+}
+
+/// Reserve each transition synchronously before scheduling work or suspending.
+package enum RecordingPhase: Sendable {
+    case idle, starting, recording, stopping
+
+    package mutating func beginStart() -> Bool {
+        guard self == .idle else { return false }
+        self = .starting
+        return true
+    }
+
+    package mutating func beginStop() -> Bool {
+        guard self == .recording else { return false }
+        self = .stopping
+        return true
     }
 }

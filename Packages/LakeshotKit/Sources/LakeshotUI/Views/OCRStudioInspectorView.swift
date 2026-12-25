@@ -22,7 +22,8 @@ public struct OCRStudioInspectorView: View {
     @State private var regionBox: CGRect?
     @State private var isMovingExistingBox = false
     @State private var dragLastNormPoint: CGPoint?
-    @State private var copiedToastVisible = true
+    /// What is on the clipboard, so the badge disappears as soon as the text is edited.
+    @State private var copiedText: String
 
     public init(
         artifact: CapturedArtifact,
@@ -34,7 +35,9 @@ public struct OCRStudioInspectorView: View {
         self.onAction = onAction
         let allIDs = Set(blocks.map(\.id))
         self._selectedBlockIDs = State(initialValue: allIDs)
-        self._editableText = State(initialValue: blocks.map(\.text).joined(separator: "\n"))
+        let text = blocks.map(\.text).joined(separator: "\n")
+        self._editableText = State(initialValue: text)
+        self._copiedText = State(initialValue: text)
     }
 
     public var body: some View {
@@ -48,10 +51,10 @@ public struct OCRStudioInspectorView: View {
 
             HSplitView {
                 interactiveImageRegionPane
-                    .frame(minWidth: 480, idealWidth: 560)
+                    .frame(minWidth: 380, idealWidth: 560)
 
                 extractedTextEditorPane
-                    .frame(minWidth: 320, idealWidth: 380)
+                    .frame(minWidth: 280, idealWidth: 380)
             }
 
             Divider()
@@ -61,7 +64,7 @@ public struct OCRStudioInspectorView: View {
                 .padding(.vertical, 12)
                 .background(LakeshotTheme.panelBackground)
         }
-        .frame(minWidth: 880, minHeight: 560)
+        .frame(minWidth: 720, minHeight: 400)
     }
 
     private var topHeaderBar: some View {
@@ -77,11 +80,11 @@ public struct OCRStudioInspectorView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    Text("Interactive OCR Text Capture")
+                    Text("Copy Text from Image")
                         .font(.system(size: 15.5, weight: .bold))
 
-                    if copiedToastVisible && !editableText.isEmpty {
-                        Text("Plain Text Copied to Clipboard")
+                    if copiedText == editableText && !editableText.isEmpty {
+                        Text("Copied to clipboard")
                             .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
@@ -89,7 +92,7 @@ public struct OCRStudioInspectorView: View {
                             .background(Capsule().fill(LakeshotTheme.successEmerald))
                     }
                 }
-                Text("Click any highlighted text block on the image, or drag a box over the exact text area you want — drag inside the box to move it freely.")
+                Text("Click a highlighted block, or drag a box over the text you want. Drag inside the box to move it.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
@@ -201,7 +204,7 @@ public struct OCRStudioInspectorView: View {
     private var extractedTextEditorPane: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("EXTRACTED PLAIN TEXT (\(selectedBlockIDs.count) / \(blocks.count) BLOCKS)")
+                Text("TEXT (\(selectedBlockIDs.count) OF \(blocks.count) BLOCKS)")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -249,7 +252,7 @@ public struct OCRStudioInspectorView: View {
             Spacer()
 
             Button("Copy Text") {
-                copiedToastVisible = true
+                copiedText = editableText
                 onAction(.copyText(editableText, closeWindow: false))
             }
             .disabled(editableText.isEmpty)
@@ -339,7 +342,7 @@ public struct OCRStudioInspectorView: View {
             .map(\.text)
             .joined(separator: "\n")
         if !editableText.isEmpty {
-            copiedToastVisible = true
+            copiedText = editableText
             onAction(.copyText(editableText, closeWindow: false))
         }
     }

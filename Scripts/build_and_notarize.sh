@@ -11,7 +11,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 ARCHIVE_PATH="${BUILD_DIR}/Lakeshot.xcarchive"
 APP_PATH="${BUILD_DIR}/Lakeshot.app"
-DMG_PATH="${BUILD_DIR}/Lakeshot-0.1.0-alpha-arm64.dmg"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${ROOT_DIR}/App/Info.plist")"
+DMG_PATH="${BUILD_DIR}/Lakeshot-${VERSION}-arm64.dmg"
 
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
@@ -41,16 +42,26 @@ if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
 fi
 
 echo "==> Packaging Lakeshot DMG..."
-hdiutil create -volname "Lakeshot" -srcfolder "${APP_PATH}" -ov -format UDZO "${DMG_PATH}"
+STAGING_DIR="${BUILD_DIR}/dmg"
+mkdir -p "${STAGING_DIR}"
+cp -R "${APP_PATH}" "${STAGING_DIR}/"
+ln -s /Applications "${STAGING_DIR}/Applications"
+hdiutil create -volname "Lakeshot" -srcfolder "${STAGING_DIR}" -ov -format UDZO "${DMG_PATH}"
+
+if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
+  codesign --force --sign "${DEVELOPER_ID_APP}" "${DMG_PATH}"
+fi
 
 if [[ -n "${DEVELOPER_ID_APP:-}" && -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
-  echo "==> Signing DMG & submitting to Apple Notarization service..."
-  codesign --force --sign "${DEVELOPER_ID_APP}" "${DMG_PATH}"
+  echo "==> Submitting to Apple Notarization service..."
   xcrun notarytool submit "${DMG_PATH}" \
     --keychain-profile "${NOTARY_KEYCHAIN_PROFILE}" \
     --wait
   xcrun stapler staple "${DMG_PATH}"
   echo "==> Notarization and ticket stapling complete: ${DMG_PATH}"
+elif [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
+  echo "==> Signed, not notarized DMG built at: ${DMG_PATH}"
+  echo "    (Other Macs will block it once downloaded. Set NOTARY_KEYCHAIN_PROFILE to notarize)"
 else
   echo "==> Local unsigned/ad-hoc DMG built at: ${DMG_PATH}"
   echo "    (Set DEVELOPER_ID_APP and NOTARY_KEYCHAIN_PROFILE to sign and notarize)"

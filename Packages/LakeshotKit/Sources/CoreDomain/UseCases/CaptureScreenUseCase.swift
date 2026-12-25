@@ -7,6 +7,9 @@ public struct CaptureScreenUseCase: Sendable {
     private let exportService: ClipboardAndExportServiceProtocol
     private let settingsRepository: SettingsRepositoryProtocol
 
+    /// A failed automatic copy must still leave the capture available for preview or saving.
+    public var onAutomaticCopyFailure: (@Sendable (Error) -> Void)?
+
     public init(
         captureEngine: ScreenCaptureEngineProtocol,
         exportService: ClipboardAndExportServiceProtocol,
@@ -19,6 +22,54 @@ public struct CaptureScreenUseCase: Sendable {
 
     public func prepareFreezeFrame() async throws -> FrozenDisplaySnapshot {
         try await captureEngine.prepareFrozenDisplaySnapshot()
+    }
+
+    public func prepareFreezeFrames() async throws -> [FrozenDisplaySnapshot] {
+        try await captureEngine.prepareFrozenDisplaySnapshots()
+    }
+
+    /// One image with every connected display in its real arrangement.
+    public func captureAllDisplays() async throws -> CapturedArtifact {
+        let snapshots = try await captureEngine.prepareFrozenDisplaySnapshots()
+        let artifact = try Self.compose(snapshots)
+        applyPostCaptureDefaults(to: artifact)
+        return artifact
+    }
+
+    /// Displays with different scales are drawn at the highest one, so none loses detail.
+    static func compose(_ snapshots: [FrozenDisplaySnapshot]) throws -> CapturedArtifact {
+        guard let first = snapshots.first else { throw LakeshotError.noDisplayAvailable }
+        let scale = snapshots.map(\.scaleFactor).max() ?? first.scaleFactor
+        if snapshots.count == 1 {
+            return CapturedArtifact(image: first.image, mode: .allDisplays, scaleFactor: scale)
+        }
+        let desktop = snapshots.reduce(CGRect.null) { $0.union($1.displayFrame) }
+        guard let context = CGContext(
+            data: nil,
+            width: Int((desktop.width * scale).rounded(.up)),
+            height: Int((desktop.height * scale).rounded(.up)),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw LakeshotError.captureFailed(reason: "Not enough memory to combine the displays.")
+        }
+        context.interpolationQuality = .high
+        for snapshot in snapshots {
+            // Display frames and CGContext share a bottom-left origin. Gaps between displays stay transparent.
+            let frame = snapshot.displayFrame
+            context.draw(snapshot.image, in: CGRect(
+                x: (frame.minX - desktop.minX) * scale,
+                y: (frame.minY - desktop.minY) * scale,
+                width: frame.width * scale,
+                height: frame.height * scale
+            ))
+        }
+        guard let image = context.makeImage() else {
+            throw LakeshotError.captureFailed(reason: "Could not combine the displays.")
+        }
+        return CapturedArtifact(image: image, mode: .allDisplays, scaleFactor: scale)
     }
 
     public func listOpenWindowsWithThumbnails() async throws -> [WindowDescriptor] {
@@ -39,12 +90,13 @@ public struct CaptureScreenUseCase: Sendable {
         copyToClipboard: Bool = true
     ) throws -> CapturedArtifact {
         let scale = snapshot.scaleFactor
+        // Outward rounding: every pixel touched by the selection is included.
         let pixelRect = CGRect(
-            x: (selectionRectInPoints.origin.x * scale).rounded(.down),
-            y: (selectionRectInPoints.origin.y * scale).rounded(.down),
-            width: max(1, (selectionRectInPoints.size.width * scale).rounded(.up)),
-            height: max(1, (selectionRectInPoints.size.height * scale).rounded(.up))
-        )
+            x: selectionRectInPoints.minX * scale,
+            y: selectionRectInPoints.minY * scale,
+            width: selectionRectInPoints.width * scale,
+            height: selectionRectInPoints.height * scale
+        ).integral
 
         let imageBounds = CGRect(x: 0, y: 0, width: snapshot.image.width, height: snapshot.image.height)
         let clampedRect = pixelRect.intersection(imageBounds)
@@ -92,7 +144,8 @@ public struct CaptureScreenUseCase: Sendable {
     private func applyPostCaptureDefaults(to artifact: CapturedArtifact) {
         let settings = settingsRepository.loadSettings()
         if settings.copyToClipboardAutomatically {
-            try? exportService.copyImageToClipboard(artifact)
+            do { try exportService.copyImageToClipboard(artifact) }
+            catch { onAutomaticCopyFailure?(error) }
         }
     }
 }

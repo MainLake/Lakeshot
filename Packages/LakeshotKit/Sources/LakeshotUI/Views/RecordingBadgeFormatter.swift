@@ -13,17 +13,19 @@ public enum RecordingBadgeFormatter {
         return elapsed >= 3600 ? recordingHoursStatusItemLength : recordingStatusItemLength
     }
 
-    public static func attributedTimerTitle(elapsedSeconds: Int) -> NSAttributedString {
+    /// `75` -> `01:15`, `3675` -> `1:01:15`
+    public static func clock(_ elapsedSeconds: Int) -> String {
         let clamped = max(0, elapsedSeconds)
         let hours = clamped / 3600
-        let mins = (clamped % 3600) / 60
-        let secs = clamped % 60
+        let minutes = (clamped % 3600) / 60
+        let seconds = clamped % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%02d:%02d", minutes, seconds)
+    }
 
-        let raw: String = if hours > 0 {
-            String(format: " %d:%02d:%02d", hours, mins, secs)
-        } else {
-            String(format: " %02d:%02d", mins, secs)
-        }
+    public static func attributedTimerTitle(elapsedSeconds: Int) -> NSAttributedString {
+        let raw = " " + clock(elapsedSeconds)
 
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         return NSAttributedString(

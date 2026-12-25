@@ -53,12 +53,17 @@ let package = Package(
             name: "CoreDomainTests",
             dependencies: [
                 "CoreDomain",
+                "CaptureEngine",
                 "LakeshotDesignSystem",
                 "AnnotationCanvas",
                 "MacSystemBridge",
                 "MediaEncoding",
                 "LakeshotUI"
             ]
+        ),
+        .testTarget(
+            name: "CaptureEngineTests",
+            dependencies: ["CaptureEngine"]
         )
     ]
 )

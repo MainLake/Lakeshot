@@ -51,6 +51,34 @@ struct CaptureScreenUseCaseTests {
         #expect(exporter.clipboardCopyCount == 0)
     }
 
+    @Test("Fractional Retina selection clips against the bottom and right edges")
+    func clippedCrop() async throws {
+        let exporter = SpyExportService()
+        let useCase = CaptureScreenUseCase(captureEngine: StubCaptureEngine(), exportService: exporter,
+            settingsRepository: InMemorySettingsRepo(settings: LakeshotSettings(copyToClipboardAutomatically: false)))
+        let snapshot = try await useCase.prepareFreezeFrame()
+        let crop = try useCase.cropArea(from: snapshot,
+            selectionRectInPoints: CGRect(x: 398.75, y: 296.25, width: 10, height: 20))
+        #expect(crop.pixelWidth == 3)
+        #expect(crop.pixelHeight == 8)
+        #expect(exporter.clipboardCopyCount == 0)
+    }
+
+    @Test("An automatic clipboard failure is reported once and preserves the screenshot")
+    func copyFailure() async throws {
+        let exporter = SpyExportService()
+        exporter.failCopy = true
+        var useCase = CaptureScreenUseCase(captureEngine: StubCaptureEngine(), exportService: exporter,
+            settingsRepository: InMemorySettingsRepo(settings: LakeshotSettings(copyToClipboardAutomatically: true)))
+        try await confirmation("Copy error") { confirmed in
+            useCase.onAutomaticCopyFailure = { error in
+                if case LakeshotError.exportFailed = error { confirmed() }
+            }
+            let result = try await useCase.captureFullscreen()
+            #expect(result.pixelWidth == 800)
+        }
+    }
+
     @Test("Multi-window capture forwards layout style and copies result when configured")
     func multiWindowCaptureUsesLayoutStyle() async throws {
         let engine = StubCaptureEngine()
@@ -141,7 +169,10 @@ private final class StubCaptureEngine: ScreenCaptureEngineProtocol, @unchecked S
 private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchecked Sendable {
     var clipboardCopyCount = 0
 
+    var failCopy = false
+
     func copyImageToClipboard(_ artifact: CapturedArtifact) throws {
+        if failCopy { throw LakeshotError.exportFailed(reason: "test") }
         clipboardCopyCount += 1
     }
 
@@ -161,6 +192,10 @@ private final class SpyExportService: ClipboardAndExportServiceProtocol, @unchec
 
     func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock] {
         [OCRTextBlock(text: "Sample OCR", normalizedRect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1))]
+    }
+
+    func locateSensitiveRegions(in image: CGImage) async throws -> [SensitiveRegion] {
+        []
     }
 }
 

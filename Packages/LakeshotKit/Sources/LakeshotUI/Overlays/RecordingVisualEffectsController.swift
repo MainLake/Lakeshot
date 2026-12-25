@@ -28,15 +28,19 @@ public final class RecordingVisualEffectsController {
     public func startEffects(
         enableClickRipples: Bool,
         enableKeystrokeHUD: Bool,
-        keystrokePosition: KeystrokeHUDPosition = .bottomCenter
+        keystrokePosition: KeystrokeHUDPosition = .bottomCenter,
+        displayID: UInt32? = nil
     ) {
         stopEffects()
+        guard let screen = displayID.flatMap(ScreenPlacement.screen(withID:)) ?? ScreenPlacement.screenUnderPointer() else {
+            return
+        }
 
         if enableClickRipples {
-            setupClickRippleOverlay()
+            setupClickRippleOverlay(on: screen)
         }
         if enableKeystrokeHUD {
-            setupKeystrokeHUDOverlay(position: keystrokePosition)
+            setupKeystrokeHUDOverlay(position: keystrokePosition, on: screen)
         }
     }
 
@@ -67,9 +71,7 @@ public final class RecordingVisualEffectsController {
 
     // MARK: - Animated Mouse Click Ripples
 
-    private func setupClickRippleOverlay() {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-
+    private func setupClickRippleOverlay(on screen: NSScreen) {
         let panel = NSPanel(
             contentRect: screen.frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -118,10 +120,9 @@ public final class RecordingVisualEffectsController {
 
     // MARK: - Live Keystroke & Typing Caster HUD
 
-    private func setupKeystrokeHUDOverlay(position: KeystrokeHUDPosition) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    private func setupKeystrokeHUDOverlay(position: KeystrokeHUDPosition, on screen: NSScreen) {
         let visible = screen.visibleFrame
-        let hudSize = CGSize(width: 480, height: 64)
+        let hudSize = CGSize(width: min(480, visible.width - 56), height: 64)
         let origin: CGPoint = switch position {
         case .bottomCenter:
             CGPoint(x: visible.midX - hudSize.width / 2, y: visible.minY + 42)

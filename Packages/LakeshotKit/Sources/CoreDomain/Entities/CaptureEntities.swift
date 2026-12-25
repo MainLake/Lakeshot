@@ -8,6 +8,8 @@ public enum CaptureMode: String, Sendable, CaseIterable, Codable {
     case multiWindow
     case activeDisplay
     case allDisplays
+    /// Tall image stitched from a region while the user scrolls its content.
+    case scrolling
 }
 
 /// Multi-window arrangement style for both screenshots and multi-window video recordings.
@@ -160,7 +162,7 @@ public enum ImageExportFormat: String, Sendable, CaseIterable, Codable {
         switch self {
         case .png: return "PNG (Lossless)"
         case .jpeg: return "JPEG (Compact)"
-        case .heic: return "HEIC (Apple Silicon High Efficiency)"
+        case .heic: return "HEIC (Smallest files)"
         }
     }
 }

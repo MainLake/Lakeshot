@@ -33,7 +33,7 @@ LakeshotApp (Executable Target — Composition Root & DI Container)
 ## 3. Extreme Performance Strategies
 
 ### 3.1 Instant Freeze-Frame Area Selection
-When the user triggers `Capture Area`, Lakeshot immediately snapshots the active display texture and queries window bounds (`CGWindowListCopyWindowInfo`) before presenting the full-screen borderless `NSPanel`. Moving the crosshair and rendering the live 120Hz pixel magnifier reads directly from the frozen texture with zero latency—allowing ephemeral menus and tooltips to be captured effortlessly.
+When the user triggers `Capture Area`, Lakeshot immediately snapshots the active display texture and queries window bounds (`CGWindowListCopyWindowInfo`) before presenting the full-screen borderless `NSPanel`. Moving the crosshair and rendering the live pixel magnifier reads directly from the frozen texture with zero latency—allowing ephemeral menus and tooltips to be captured effortlessly.
 
 ### 3.2 Hardware Video & Drift-Free Smart Audio
 - **VideoToolbox Hardware Media Engines:** Video encoding targets Apple Silicon hardware encoders (`HEVC` with adaptive bitrate for static presentation slides during long meetings, or `H.264` for universal compatibility).

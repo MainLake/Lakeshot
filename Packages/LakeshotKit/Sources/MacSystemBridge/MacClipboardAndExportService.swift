@@ -14,6 +14,16 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
         self.pasteboardName = pasteboardName
     }
 
+    /// Scratch folder holding the files handed to Drag & Drop and AirDrop.
+    public static var temporaryDragBufferURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotDragBuffer", isDirectory: true)
+    }
+
+    /// Deletes drag files left behind by earlier sessions. Call once at launch, before any capture.
+    public static func purgeTemporaryDragBuffer(at folderURL: URL = MacClipboardAndExportService.temporaryDragBufferURL) {
+        try? FileManager.default.removeItem(at: folderURL)
+    }
+
     private var targetPasteboard: NSPasteboard {
         if let pasteboardName {
             return NSPasteboard(name: pasteboardName)
@@ -22,13 +32,15 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
     }
 
     public func copyImageToClipboard(_ artifact: CapturedArtifact) throws {
-        let data = try encodeImage(artifact.image, format: .png)
+        let data = try encodeImage(artifact.image, format: .png, scaleFactor: artifact.scaleFactor)
         guard let nsImage = NSImage(data: data) else {
             throw LakeshotError.exportFailed(reason: "Could not encode image for Universal Clipboard.")
         }
         let pasteboard = targetPasteboard
         pasteboard.clearContents()
-        pasteboard.writeObjects([nsImage])
+        guard pasteboard.writeObjects([nsImage]) else {
+            throw LakeshotError.exportFailed(reason: "Clipboard write failed.")
+        }
     }
 
     public func copyPlainTextToClipboard(_ text: String) {
@@ -49,7 +61,7 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
             fileExtension: format.fileExtension,
             in: directoryURL
         )
-        let encoded = try encodeImage(artifact.image, format: format)
+        let encoded = try encodeImage(artifact.image, format: format, scaleFactor: artifact.scaleFactor)
         try encoded.write(to: destinationURL, options: .atomic)
         return destinationURL
     }
@@ -58,12 +70,12 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
         _ artifact: CapturedArtifact,
         format: ImageExportFormat
     ) throws -> URL {
-        let dragFolder = FileManager.default.temporaryDirectory.appendingPathComponent("LakeshotDragBuffer", isDirectory: true)
+        let dragFolder = Self.temporaryDragBufferURL
         try FileManager.default.createDirectory(at: dragFolder, withIntermediateDirectories: true)
         let fileURL = dragFolder
             .appendingPathComponent(artifact.suggestedFilename)
             .appendingPathExtension(format.fileExtension)
-        let encoded = try encodeImage(artifact.image, format: format)
+        let encoded = try encodeImage(artifact.image, format: format, scaleFactor: artifact.scaleFactor)
         try encoded.write(to: fileURL, options: .atomic)
         return fileURL
     }
@@ -74,51 +86,93 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
     }
 
     public func recognizeTextBlocksOffline(in image: CGImage) async throws -> [OCRTextBlock] {
+        // Accurate keeps accents, spaces, symbols and web addresses. Fast covers for it when it is late or fails.
+        // Never run both at once: a stalled accurate pass would hold the fast one back too.
+        let quick = try await Self.recognizeBlocks(in: image, level: .fast)
+        let limit: Duration = Self.isTextRecognitionPrepared ? .seconds(8) : .milliseconds(1500)
+        let accurate = try? await withDeadline(limit) { try await Self.recognizeBlocks(in: image, level: .accurate) }
+        try Task.checkCancellation()
+        guard let accurate, !accurate.isEmpty else { return quick }
+        return accurate
+    }
+
+    private static let preparedVersionKey = "lakeshot.textRecognition.preparedVersion"
+
+    /// Changes with every installed build and macOS version.
+    private static var recognitionVersion: String {
+        let values = try? Bundle.main.executableURL?.resourceValues(forKeys: [.contentModificationDateKey])
+        let installed = Int(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)
+        return "\(installed) \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    }
+
+    private static var isTextRecognitionPrepared: Bool {
+        UserDefaults.standard.string(forKey: preparedVersionKey) == recognitionVersion
+    }
+
+    /// macOS needs about half a minute the first time each installed version of an app reads text accurately.
+    /// Doing it in the background after an install or update keeps that wait away from the user.
+    public static func prepareTextRecognition() async {
+        guard !isTextRecognitionPrepared, let sample = sampleTextImage() else { return }
+        guard (try? await recognizeBlocks(in: sample, level: .accurate)) != nil else { return }
+        UserDefaults.standard.set(recognitionVersion, forKey: preparedVersionKey)
+    }
+
+    private static func sampleTextImage() -> CGImage? {
+        guard let context = CGContext(
+            data: nil, width: 320, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 320, height: 64))
+        context.textPosition = CGPoint(x: 16, y: 22)
+        let text = NSAttributedString(string: "Lakeshot 2048", attributes: [.font: NSFont.systemFont(ofSize: 28)])
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        return context.makeImage()
+    }
+
+    /// Top to bottom, then left to right among blocks that share a row.
+    static func readingOrder(_ blocks: [OCRTextBlock]) -> [OCRTextBlock] {
+        var rows: [[OCRTextBlock]] = []
+        for block in blocks.sorted(by: { $0.normalizedRect.midY < $1.normalizedRect.midY }) {
+            if let first = rows.last?.first,
+               block.normalizedRect.midY - first.normalizedRect.midY < min(block.normalizedRect.height, first.normalizedRect.height) / 2 {
+                rows[rows.count - 1].append(block)
+            } else {
+                rows.append([block])
+            }
+        }
+        return rows.flatMap { $0.sorted { $0.normalizedRect.minX < $1.normalizedRect.minX } }
+    }
+
+    static func recognizeBlocks(
+        in image: CGImage, level: VNRequestTextRecognitionLevel
+    ) async throws -> [OCRTextBlock] {
         try await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            // Fast offline recognition with explicit EN/ES languages avoids macOS 60s language-asset XPC stalls
-            // and completes in < 40ms locally!
-            request.recognitionLevel = .fast
-            request.usesLanguageCorrection = true
-            request.automaticallyDetectsLanguage = false
-            request.recognitionLanguages = ["es-ES", "en-US"]
-
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            try handler.perform([request])
-
-            let observations = request.results ?? []
-            let blocks: [OCRTextBlock] = observations.compactMap { obs in
-                guard let candidate = obs.topCandidates(1).first,
-                      !candidate.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    return nil
-                }
-                // Convert Vision bottom-left [0..1] bounding box into top-left [0..1] image space
-                let box = obs.boundingBox
-                let topLeftRect = CGRect(
-                    x: box.origin.x,
-                    y: 1.0 - (box.origin.y + box.size.height),
-                    width: box.size.width,
-                    height: box.size.height
-                )
+            let lines = try TextRecognizer.lines(in: image) { request in
+                request.recognitionLevel = level
+                request.usesLanguageCorrection = true
+                request.automaticallyDetectsLanguage = false
+                request.recognitionLanguages = ["es-ES", "en-US"]
+            }
+            let size = CGSize(width: image.width, height: image.height)
+            let blocks: [OCRTextBlock] = lines.compactMap { line in
+                guard !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
                 return OCRTextBlock(
-                    text: candidate.string,
-                    normalizedRect: topLeftRect,
-                    confidence: candidate.confidence
+                    text: line.text,
+                    normalizedRect: CGRect(
+                        x: line.rect.minX / size.width, y: line.rect.minY / size.height,
+                        width: line.rect.width / size.width, height: line.rect.height / size.height
+                    ),
+                    confidence: line.confidence
                 )
             }
 
-            // Sort naturally top-to-bottom, then left-to-right for reading order
-            return blocks.sorted { a, b in
-                let rowDiff = abs(a.normalizedRect.minY - b.normalizedRect.minY)
-                if rowDiff > 0.025 {
-                    return a.normalizedRect.minY < b.normalizedRect.minY
-                }
-                return a.normalizedRect.minX < b.normalizedRect.minX
-            }
+            return readingOrder(blocks)
         }.value
     }
 
-    public func encodeImage(_ cgImage: CGImage, format: ImageExportFormat) throws -> Data {
+    /// `scaleFactor` is stored as DPI, so a Retina capture opens and pastes at the size it had on screen.
+    public func encodeImage(_ cgImage: CGImage, format: ImageExportFormat, scaleFactor: CGFloat = 1) throws -> Data {
         let utType: UTType = switch format {
         case .png: .png
         case .jpeg: .jpeg
@@ -135,7 +189,8 @@ public final class MacClipboardAndExportService: ClipboardAndExportServiceProtoc
             throw LakeshotError.exportFailed(reason: "Failed to initialize ImageIO hardware encoder.")
         }
 
-        var properties: [CFString: Any] = [:]
+        let dpi = 72 * max(1, scaleFactor)
+        var properties: [CFString: Any] = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi]
         if format == .jpeg || format == .heic {
             properties[kCGImageDestinationLossyCompressionQuality] = 0.92
         }

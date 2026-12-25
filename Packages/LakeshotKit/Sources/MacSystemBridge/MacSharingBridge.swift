@@ -24,6 +24,13 @@ public enum MacSharingBridge {
         pasteboard.setString(text, forType: .string)
     }
 
+    /// Puts the file itself on the clipboard so it can be pasted into Finder, Mail, Slack, etc.
+    public static func copyFileToClipboard(_ url: URL) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+    }
+
     public static func revealInFinder(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }

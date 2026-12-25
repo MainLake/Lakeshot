@@ -16,6 +16,12 @@ final class DependencyContainer {
         let exportService = MacClipboardAndExportService()
         let captureEngine = ScreenCaptureKitEngine()
         let recordingEngine = HardwareScreenRecorder()
+        let videoPostProcessor = VideoPostProcessor()
+        let historyStore = FileCaptureHistoryStore()
+
+        // Drag & Drop scratch files from previous sessions are never needed again.
+        MacClipboardAndExportService.purgeTemporaryDragBuffer()
+        Task.detached(priority: .utility) { await MacClipboardAndExportService.prepareTextRecognition() }
 
         let captureUseCase = CaptureScreenUseCase(
             captureEngine: captureEngine,
@@ -29,7 +35,10 @@ final class DependencyContainer {
             recordingEngine: recordingEngine,
             exportService: exportService,
             permissionService: permissionService,
-            settingsRepository: settingsRepository
+            settingsRepository: settingsRepository,
+            scrollingCaptureEngine: ScreenCaptureKitScrollingEngine(),
+            videoPostProcessor: videoPostProcessor,
+            historyStore: historyStore
         )
     }
 }
