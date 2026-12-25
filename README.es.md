@@ -8,7 +8,7 @@
 
 Lakeshot vive en la barra de menús. Captura áreas, ventanas, páginas largas y pantallas completas, te deja anotarlas y graba la pantalla con el sonido de una sola app. En reposo usa unos 25 MB de memoria.
 
-**Versión actual: [v0.5.0-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.0-beta)**. Es una beta, así que puede tener algún fallo. Consulta el [registro de cambios](CHANGELOG.md) (en inglés).
+**Versión actual: [v0.5.1-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.1-beta)**. Es una beta, así que puede tener algún fallo. Consulta el [registro de cambios](CHANGELOG.md) (en inglés).
 
 ---
 
@@ -16,7 +16,7 @@ Lakeshot vive en la barra de menús. Captura áreas, ventanas, páginas largas y
 
 Necesitas un Mac con Apple Silicon (M1 o posterior) y macOS 14 Sonoma o posterior.
 
-1. Descarga el DMG desde la [release v0.5.0-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.0-beta).
+1. Descarga el DMG desde la [release v0.5.1-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.1-beta).
 2. Ábrelo y arrastra Lakeshot a Aplicaciones.
 3. Abre Lakeshot y acepta los permisos que te pida.
 
@@ -142,7 +142,7 @@ Más detalle en [docs/es/ARCHITECTURE.md](docs/es/ARCHITECTURE.md).
 
 ## Hoja de ruta
 
-- **v0.5.0-beta (actual):** captura con desplazamiento, recorte y exportación a GIF, atajos personalizables, capturas recientes, Auto-Redact, y DMG firmado y notarizado.
+- **v0.5 beta (actual):** captura con desplazamiento, recorte y exportación a GIF, atajos personalizables, capturas recientes, Auto-Redact, y DMG firmado y notarizado.
 - **v1.0.0:** versión estable y Homebrew Cask.
 
 ---

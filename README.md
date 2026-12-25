@@ -8,7 +8,7 @@
 
 Lakeshot lives in the menu bar. It captures areas, windows, long pages and whole displays, lets you mark them up, and records your screen with the sound of a single app. It uses about 25 MB of memory while idle.
 
-**Current version: [v0.5.0-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.0-beta)**. It is a beta, so expect some rough edges. See the [changelog](CHANGELOG.md).
+**Current version: [v0.5.1-beta](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.1-beta)**. It is a beta, so expect some rough edges. See the [changelog](CHANGELOG.md).
 
 ---
 
@@ -16,7 +16,7 @@ Lakeshot lives in the menu bar. It captures areas, windows, long pages and whole
 
 You need a Mac with Apple Silicon (M1 or newer) and macOS 14 Sonoma or newer.
 
-1. Download the DMG from the [v0.5.0-beta release](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.0-beta).
+1. Download the DMG from the [v0.5.1-beta release](https://github.com/MainLake/Lakeshot/releases/tag/v0.5.1-beta).
 2. Open it and drag Lakeshot to Applications.
 3. Open Lakeshot and allow the permissions it asks for.
 
@@ -142,7 +142,7 @@ More detail in [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md).
 
 ## Roadmap
 
-- **v0.5.0-beta (current):** scrolling capture, trim and GIF export, custom shortcuts, recent captures, Auto-Redact, and a signed and notarized DMG.
+- **v0.5 beta (current):** scrolling capture, trim and GIF export, custom shortcuts, recent captures, Auto-Redact, and a signed and notarized DMG.
 - **v1.0.0:** stable release and Homebrew Cask.
 
 ---
