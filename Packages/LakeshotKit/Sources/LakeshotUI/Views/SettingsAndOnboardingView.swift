@@ -264,9 +264,9 @@ public struct OnboardingView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(LakeshotTheme.brandGradient)
                         .frame(width: 48, height: 48)
-                    Image(systemName: "camera.aperture")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
+                    LakeshotMark()
+                        .fill(.white)
+                        .frame(width: 34, height: 34)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -314,7 +314,7 @@ public struct OnboardingView: View {
 
             HStack(spacing: 10) {
                 if coordinator.permissionStatus.screenCaptureGranted {
-                    Label("Click \(Image(systemName: "camera.aperture")) in the menu bar, or press \(coordinator.shortcutLabel(for: .captureArea))", systemImage: "lightbulb")
+                    Label("Click \(Text(Image(nsImage: LakeshotMark.menuBarImage(side: 14))).baselineOffset(-2)) in the menu bar, or press \(coordinator.shortcutLabel(for: .captureArea))", systemImage: "lightbulb")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()

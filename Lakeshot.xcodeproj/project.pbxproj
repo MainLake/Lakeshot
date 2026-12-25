@@ -13,6 +13,7 @@
 		527EF761EC117D0EC5AACB9F /* LakeshotUI in Frameworks */ = {isa = PBXBuildFile; productRef = 4AAFD94715014909C3592692 /* LakeshotUI */; };
 		5C01B2B22B99E842240EE505 /* MediaEncoding in Frameworks */ = {isa = PBXBuildFile; productRef = 3923EA107026586150B4D33C /* MediaEncoding */; };
 		6833E155D75721B49C90CC20 /* MacSystemBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 76F44A87EC15314B3C37E402 /* MacSystemBridge */; };
+		6F467232786C09AC599B5A23 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BF6F16D6EA0D87205C93E1F6 /* Assets.xcassets */; };
 		78424D3452FC66FFD07FF7D9 /* LakeshotApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0086188E3538871FB7EA951A /* LakeshotApp.swift */; };
 		B147F2BC7F76C5F63B3E4970 /* LakeshotDesignSystem in Frameworks */ = {isa = PBXBuildFile; productRef = 7056D0C7ABA07D33C9CA7222 /* LakeshotDesignSystem */; };
 		E1E1409F9409691CF8C4394C /* DependencyContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */; };
@@ -22,6 +23,7 @@
 		0086188E3538871FB7EA951A /* LakeshotApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LakeshotApp.swift; sourceTree = "<group>"; };
 		0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DependencyContainer.swift; sourceTree = "<group>"; };
 		32D490AB7E09F62FD1C6AE9E /* LakeshotKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LakeshotKit; path = Packages/LakeshotKit; sourceTree = SOURCE_ROOT; };
+		BF6F16D6EA0D87205C93E1F6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CEA05D851BD9A6A2D30F9C2C /* Lakeshot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lakeshot.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -54,6 +56,7 @@
 		65518BEDAE1414F73AECF758 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				BF6F16D6EA0D87205C93E1F6 /* Assets.xcassets */,
 				0512129C2F2A871E8CD72CEA /* DependencyContainer.swift */,
 				0086188E3538871FB7EA951A /* LakeshotApp.swift */,
 			);
@@ -85,6 +88,7 @@
 			buildConfigurationList = 7122A58B952E7A26476942FB /* Build configuration list for PBXNativeTarget "Lakeshot" */;
 			buildPhases = (
 				6A71E90F6222131103EE3976 /* Sources */,
+				30C7781AA444D718327333D0 /* Resources */,
 				AC6E3737F078CB54A76DA87B /* Frameworks */,
 			);
 			buildRules = (
@@ -140,6 +144,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		30C7781AA444D718327333D0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6F467232786C09AC599B5A23 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		6A71E90F6222131103EE3976 /* Sources */ = {

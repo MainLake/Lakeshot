@@ -86,9 +86,9 @@ public struct MenuBarPopoverView: View {
                     .fill(LakeshotTheme.brandGradient)
                     .frame(width: 30, height: 30)
 
-                Image(systemName: "camera.aperture")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                LakeshotMark()
+                    .fill(.white)
+                    .frame(width: 22, height: 22)
             }
 
             VStack(alignment: .leading, spacing: 1) {
