@@ -1,4 +1,5 @@
 import AppKit
+import LakeshotDesignSystem
 import LakeshotUI
 import Observation
 import SwiftUI
@@ -24,11 +25,7 @@ final class LakeshotAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private var popover: NSPopover?
     private var lastIsRecordingState: Bool?
 
-    private lazy var idleMenuIcon: NSImage? = {
-        let img = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "Lakeshot")
-        img?.isTemplate = true
-        return img
-    }()
+    private lazy var idleMenuIcon = LakeshotMark.menuBarImage()
 
     private lazy var recordingMenuIcon: NSImage? = {
         let img = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "Recording")

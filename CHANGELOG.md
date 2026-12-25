@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Lakeshot has its own app icon and menu bar symbol.
+
 ## v0.5.0-beta (2026-12-25)
 
 ### Added
