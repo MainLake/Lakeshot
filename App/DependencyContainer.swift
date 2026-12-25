@@ -21,6 +21,7 @@ final class DependencyContainer {
 
         // Drag & Drop scratch files from previous sessions are never needed again.
         MacClipboardAndExportService.purgeTemporaryDragBuffer()
+        Task.detached(priority: .utility) { await MacClipboardAndExportService.prepareTextRecognition() }
 
         let captureUseCase = CaptureScreenUseCase(
             captureEngine: captureEngine,

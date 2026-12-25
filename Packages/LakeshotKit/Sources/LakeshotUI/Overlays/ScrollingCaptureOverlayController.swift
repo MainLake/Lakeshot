@@ -16,7 +16,6 @@ public enum ScrollingCaptureOverlayAction: Sendable {
 /// (which excludes the app's own windows) never records them.
 @MainActor
 public final class ScrollingCaptureOverlayController {
-    private static let frameOutset: CGFloat = 4
     private static let controlPanelSize = CGSize(width: 388, height: 64)
 
     private var framePanel: NSPanel?
@@ -35,21 +34,7 @@ public final class ScrollingCaptureOverlayController {
     ) {
         dismiss()
 
-        let framePanel = NSPanel(
-            contentRect: regionInScreen.insetBy(dx: -Self.frameOutset, dy: -Self.frameOutset),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        framePanel.level = .statusBar
-        framePanel.isOpaque = false
-        framePanel.backgroundColor = .clear
-        framePanel.hasShadow = false
-        framePanel.ignoresMouseEvents = true
-        framePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        framePanel.contentView = RegionFrameView(outset: Self.frameOutset)
-        framePanel.orderFrontRegardless()
-        self.framePanel = framePanel
+        framePanel = RegionFrameView.makePanel(around: regionInScreen)
 
         let model = ScrollingCaptureHUDModel()
         self.model = model
@@ -123,30 +108,6 @@ private final class ScrollingCaptureHUDModel {
     var isFinishing = false
 }
 
-/// Accent border drawn just outside the captured region.
-private final class RegionFrameView: NSView {
-    private let outset: CGFloat
-
-    init(outset: CGFloat) {
-        self.outset = outset
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let lineWidth: CGFloat = 2
-        let rect = bounds.insetBy(dx: outset - lineWidth / 2, dy: outset - lineWidth / 2)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
-        path.lineWidth = lineWidth
-        NSColor(LakeshotTheme.accentPrimary).setStroke()
-        path.stroke()
-    }
-}
-
 private struct ScrollingCaptureHUDView: View {
     let model: ScrollingCaptureHUDModel
     let onAction: @MainActor (ScrollingCaptureOverlayAction) -> Void
@@ -204,9 +165,9 @@ private struct ScrollingCaptureHUDView: View {
     private var statusLabel: String {
         if model.isFinishing { return "Stitching image…" }
         guard let progress = model.progress else { return "Starting…" }
-        if progress.hasReachedHeightLimit { return "Maximum height reached — press Done" }
-        if progress.isTrackingLost { return "Lost track — scroll back up a little, then slower" }
-        return "Scroll down slowly, then press Done"
+        if progress.hasReachedHeightLimit { return "Maximum height. Press Done" }
+        if progress.isTrackingLost { return "Scroll back up, then slower" }
+        return "Scroll slowly, then press Done"
     }
 
     private var statusColor: Color {

@@ -51,8 +51,14 @@ final class PostRecordingExperienceController: NSObject, NSWindowDelegate {
         }
     }
 
+    func screenConfigurationDidChange() {
+        overlayController.screenConfigurationDidChange()
+    }
+
     private func handle(_ action: RecordingOverlayAction, summary: RecordedVideoSummary) {
         switch action {
+        case .open:
+            NSWorkspace.shared.open(summary.fileURL)
         case .revealInFinder:
             MacSharingBridge.revealInFinder(summary.fileURL)
         case .copyFile:
@@ -88,8 +94,8 @@ final class PostRecordingExperienceController: NSObject, NSWindowDelegate {
         window.title = "Lakeshot Trim & GIF Export"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
         window.contentView = NSHostingView(rootView: studioView)
+        ScreenPlacement.place(window, preferredContentSize: CGSize(width: 820, height: 700))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 

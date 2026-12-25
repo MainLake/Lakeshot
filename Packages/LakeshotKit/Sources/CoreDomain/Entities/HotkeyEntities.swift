@@ -6,6 +6,9 @@ public enum GlobalHotkeyAction: UInt32, Sendable, CaseIterable, Hashable {
     case captureWindow = 2
     case captureFullscreen = 3
     case toggleRecording = 4
+    case captureText = 5
+    case captureScrolling = 6
+    case recordArea = 7
 
     /// Stable identifier used when persisting a custom binding (never rename once shipped).
     public var storageKey: String {
@@ -14,6 +17,9 @@ public enum GlobalHotkeyAction: UInt32, Sendable, CaseIterable, Hashable {
         case .captureWindow: return "captureWindow"
         case .captureFullscreen: return "captureFullscreen"
         case .toggleRecording: return "toggleRecording"
+        case .captureText: return "captureText"
+        case .captureScrolling: return "captureScrolling"
+        case .recordArea: return "recordArea"
         }
     }
 
@@ -25,6 +31,9 @@ public enum GlobalHotkeyAction: UInt32, Sendable, CaseIterable, Hashable {
         case .captureWindow: return KeyCombination(keyCode: 23, modifiers: modifiers) // 5
         case .captureFullscreen: return KeyCombination(keyCode: 20, modifiers: modifiers) // 3
         case .toggleRecording: return KeyCombination(keyCode: 15, modifiers: modifiers) // R
+        case .captureText: return KeyCombination(keyCode: 17, modifiers: modifiers) // T
+        case .captureScrolling: return KeyCombination(keyCode: 1, modifiers: modifiers) // S
+        case .recordArea: return KeyCombination(keyCode: 14, modifiers: modifiers) // E
         }
     }
 

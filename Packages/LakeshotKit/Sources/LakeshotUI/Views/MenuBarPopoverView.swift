@@ -12,11 +12,27 @@ public struct MenuBarPopoverView: View {
     private static let appVersion = Bundle.main
         .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
-    public init(coordinator: LakeshotCoordinator) {
+    private let maxHeight: CGFloat
+
+    /// - Parameter maxHeight: height available below the menu bar. Taller content scrolls instead of being cut off.
+    public init(coordinator: LakeshotCoordinator, maxHeight: CGFloat = .infinity) {
         self.coordinator = coordinator
+        self.maxHeight = maxHeight
     }
 
     public var body: some View {
+        CappedHeightLayout(maxHeight: maxHeight) {
+            ScrollView(.vertical) { menuContent }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(width: 356)
+        .background(LakeshotTheme.panelBackground)
+        .task {
+            await coordinator.refreshSystemContext()
+        }
+    }
+
+    private var menuContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerSection
 
@@ -61,10 +77,6 @@ public struct MenuBarPopoverView: View {
         .padding(.bottom, 14)
         .frame(width: 356)
         .fixedSize(horizontal: false, vertical: true)
-        .background(LakeshotTheme.panelBackground)
-        .task {
-            await coordinator.refreshSystemContext()
-        }
     }
 
     private var headerSection: some View {
@@ -92,8 +104,9 @@ public struct MenuBarPopoverView: View {
                             Capsule().fill(LakeshotTheme.accentPrimary.opacity(0.15))
                         )
                 }
-                Text("Screenshots & Studio Screen Recorder")
+                Text("Screenshots & Screen Recorder")
                     .font(.system(size: 11))
+                    .lineLimit(1)
                     .foregroundStyle(.secondary)
             }
 
@@ -133,7 +146,7 @@ public struct MenuBarPopoverView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Grant Screen Recording Access")
                         .font(.system(size: 12, weight: .bold))
-                    Text("Click here to complete 1-time macOS setup")
+                    Text("Needed for screenshots and recordings")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
@@ -160,7 +173,7 @@ public struct MenuBarPopoverView: View {
 
             LakeshotActionPill(
                 title: "Capture Area",
-                subtitle: "Crosshair + pixel magnifier loupe",
+                subtitle: "Drag over any part of the screen",
                 systemImage: "viewfinder",
                 shortcutHint: coordinator.shortcutLabel(for: .captureArea),
                 isProminent: true
@@ -170,7 +183,7 @@ public struct MenuBarPopoverView: View {
 
             LakeshotActionPill(
                 title: "Capture Window",
-                subtitle: "Visual picker — works even behind full-screen apps",
+                subtitle: "Even behind full-screen apps",
                 systemImage: "macwindow",
                 shortcutHint: coordinator.shortcutLabel(for: .captureWindow)
             ) {
@@ -183,7 +196,7 @@ public struct MenuBarPopoverView: View {
                 }
                 .help("Arrange 2 or more windows side by side")
 
-                compactCaptureButton(title: "Scrolling", icon: "arrow.down.to.line.compact", hint: nil) {
+                compactCaptureButton(title: "Scrolling", icon: "arrow.down.to.line.compact", hint: coordinator.shortcutLabel(for: .captureScrolling)) {
                     coordinator.startScrollingCapture()
                 }
                 .help("Select an area, scroll down, get one long image")
@@ -197,16 +210,29 @@ public struct MenuBarPopoverView: View {
                 ) {
                     coordinator.triggerFullscreenCapture()
                 }
+                .help("Capture the display under the pointer")
 
-                compactCaptureButton(
-                    title: "Copy Text (OCR)",
-                    icon: "text.viewfinder",
-                    hint: nil
-                ) {
-                    coordinator.triggerAreaOCRCapture()
+                if coordinator.hasMultipleDisplays {
+                    compactCaptureButton(title: "All Displays", icon: "display.2", hint: nil) {
+                        coordinator.triggerAllDisplaysCapture()
+                    }
+                    .help("Capture every connected display in one image")
+                } else {
+                    copyTextButton
                 }
             }
+
+            if coordinator.hasMultipleDisplays { copyTextButton }
         }
+    }
+
+    private var copyTextButton: some View {
+        compactCaptureButton(
+            title: "Copy Text", icon: "text.viewfinder", hint: coordinator.shortcutLabel(for: .captureText)
+        ) {
+            coordinator.triggerAreaOCRCapture()
+        }
+        .help("Select an area and copy the text in it")
     }
 
     private var activeRecordingHeroCard: some View {
@@ -223,7 +249,7 @@ public struct MenuBarPopoverView: View {
 
                 Spacer()
 
-                Text(formattedDuration(coordinator.recordingElapsedSeconds))
+                Text(RecordingBadgeFormatter.clock(coordinator.recordingElapsedSeconds))
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
@@ -288,11 +314,12 @@ public struct MenuBarPopoverView: View {
     private var recordingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("SCREEN & MEETING RECORDER")
+                Text("SCREEN RECORDING")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(coordinator.settings.recording.resolutionPreset.shortBadge) · \(coordinator.settings.recording.codec == .hevc ? "HEVC" : "H.264") · \(coordinator.settings.recording.framesPerSecond)fps · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
+                // Resolution, frame rate and container are shown in the row below.
+                Text(coordinator.settings.recording.codec == .hevc ? "HEVC" : "H.264")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
@@ -316,8 +343,8 @@ public struct MenuBarPopoverView: View {
                     }
 
                     recordingStartButton(
-                        title: "Window(s)",
-                        subtitle: "1 or 2+ Studio",
+                        title: "Windows",
+                        subtitle: "One or several",
                         icon: "rectangle.split.2x1",
                         prominent: false
                     ) {
@@ -325,8 +352,8 @@ public struct MenuBarPopoverView: View {
                     }
 
                     recordingStartButton(
-                        title: "Custom Area",
-                        subtitle: "Crop region",
+                        title: "Area",
+                        subtitle: coordinator.shortcutLabel(for: .recordArea),
                         icon: "viewfinder.rectangular",
                         prominent: false
                     ) {
@@ -340,109 +367,74 @@ public struct MenuBarPopoverView: View {
     private var resolutionAndFrameRateRow: some View {
         HStack(spacing: 6) {
             Menu {
-                Text("Recording Resolution:")
-                ForEach(RecordingResolutionPreset.allCases, id: \.self) { preset in
-                    Button {
+                Picker("Resolution", selection: Binding(
+                    get: { coordinator.settings.recording.resolutionPreset },
+                    set: { preset in
                         coordinator.updateSettings { $0.recording.resolutionPreset = preset }
-                        if preset == .customDimensions {
-                            coordinator.openSettingsWindow()
-                        }
-                    } label: {
-                        HStack {
-                            Text(preset.displayName)
-                            if coordinator.settings.recording.resolutionPreset == preset {
-                                Image(systemName: "checkmark")
-                            }
-                        }
+                        if preset == .customDimensions { coordinator.openSettingsWindow() }
                     }
+                )) {
+                    ForEach(RecordingResolutionPreset.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
+                .pickerStyle(.inline)
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "aspectratio.fill")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(LakeshotTheme.accentPrimary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Resolution")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text(resolutionSummaryLabel)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(LakeshotTheme.elevatedControlFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                )
+                optionLabel(icon: "aspectratio.fill", title: "Resolution", value: resolutionSummaryLabel)
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Resolution")
+            .accessibilityValue(resolutionSummaryLabel)
 
             Menu {
-                Text("Frame Rate:")
-                ForEach(RecordingConfiguration.supportedFrameRates, id: \.self) { fps in
-                    Button("\(fps) FPS\(fps == 120 ? " (ProMotion)" : (fps == 30 ? " (Meetings)" : ""))") {
-                        coordinator.updateSettings { $0.recording.framesPerSecond = fps }
-                    }
+                Picker("Frame Rate", selection: recording(\.framesPerSecond)) {
+                    ForEach(RecordingConfiguration.supportedFrameRates, id: \.self) { Text("\($0) FPS").tag($0) }
                 }
-                Divider()
-                Text("Quality / File Size:")
-                ForEach(RecordingQualityPreset.allCases, id: \.self) { quality in
-                    Button(quality.displayName) {
-                        coordinator.updateSettings { $0.recording.qualityPreset = quality }
-                    }
+                .pickerStyle(.inline)
+                Picker("Quality", selection: recording(\.qualityPreset)) {
+                    ForEach(RecordingQualityPreset.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-                Divider()
-                Text("Container Format:")
-                ForEach(VideoContainerFormat.allCases, id: \.self) { container in
-                    Button(container.displayName) {
-                        coordinator.updateSettings { $0.recording.containerFormat = container }
-                    }
+                .pickerStyle(.inline)
+                Picker("File Format", selection: recording(\.containerFormat)) {
+                    ForEach(VideoContainerFormat.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
+                .pickerStyle(.inline)
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "speedometer")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(LakeshotTheme.accentPrimary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("FPS & Format")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text("\(coordinator.settings.recording.framesPerSecond) FPS · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .frame(width: 138)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(LakeshotTheme.elevatedControlFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                )
+                optionLabel(icon: "speedometer", title: "FPS & Format", value: "\(coordinator.settings.recording.framesPerSecond) FPS · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("FPS & Format")
+            .accessibilityValue("\(coordinator.settings.recording.framesPerSecond) FPS · \(coordinator.settings.recording.containerFormat.rawValue.uppercased())")
+            .frame(width: 156)
         }
+    }
+
+    private enum MicrophoneChoice: Hashable {
+        case off, systemDefault, device(String)
+    }
+
+    private var microphoneChoice: Binding<MicrophoneChoice> {
+        Binding(
+            get: {
+                let recording = coordinator.settings.recording
+                guard recording.captureMicrophone else { return .off }
+                return recording.selectedMicrophoneID.map(MicrophoneChoice.device) ?? .systemDefault
+            },
+            set: { choice in
+                coordinator.updateSettings {
+                    $0.recording.captureMicrophone = choice != .off
+                    if case .device(let id) = choice { $0.recording.selectedMicrophoneID = id }
+                    if choice == .systemDefault { $0.recording.selectedMicrophoneID = nil }
+                }
+            }
+        )
+    }
+
+    private func recording<Value>(_ keyPath: WritableKeyPath<RecordingConfiguration, Value> & Sendable) -> Binding<Value> {
+        Binding(
+            get: { coordinator.settings.recording[keyPath: keyPath] },
+            set: { value in coordinator.updateSettings { $0.recording[keyPath: keyPath] = value } }
+        )
     }
 
     private var resolutionSummaryLabel: String {
@@ -453,123 +445,80 @@ public struct MenuBarPopoverView: View {
         return rec.resolutionPreset.shortBadge
     }
 
+    /// Box that opens a menu. The whole box is clickable, not only its text.
+    private func optionLabel(
+        icon: String, title: String, value: String, iconColor: Color = LakeshotTheme.accentPrimary
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundStyle(iconColor)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 2)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(LakeshotTheme.elevatedControlFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+    }
+
     private var appAudioSelectorBox: some View {
         Menu {
-            Button("Record All System Audio (Default)") {
-                coordinator.updateSettings { $0.recording.systemAudioFilter = .entireSystem }
-            }
-            Button("Mute Internal System Audio") {
-                coordinator.updateSettings { $0.recording.systemAudioFilter = .muted }
-            }
-            if !coordinator.runningApplications.isEmpty {
+            Picker("Record Sound From", selection: recording(\.systemAudioFilter)) {
+                Text("Everything").tag(SystemAudioFilter.entireSystem)
+                Text("Nothing").tag(SystemAudioFilter.muted)
                 Divider()
-                Text("Record Audio from Only One Application:")
                 ForEach(coordinator.runningApplications) { app in
-                    Button("Only \(app.name)") {
-                        coordinator.updateSettings {
-                            $0.recording.systemAudioFilter = .specificApplication(
-                                bundleIdentifier: app.id,
-                                displayName: app.name
-                            )
-                        }
-                    }
+                    Text("Only \(app.name)")
+                        .tag(SystemAudioFilter.specificApplication(bundleIdentifier: app.id, displayName: app.name))
                 }
             }
+            .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: coordinator.settings.recording.systemAudioFilter == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LakeshotTheme.accentPrimary)
-                    .frame(width: 18)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("System / Meeting Audio")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Text(systemAudioSummary)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(LakeshotTheme.elevatedControlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-            )
+            optionLabel(icon: coordinator.settings.recording.systemAudioFilter == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill", title: "System Audio", value: systemAudioSummary)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("System Audio")
+        .accessibilityValue(systemAudioSummary)
     }
 
     private var microphoneSelectorBox: some View {
         Menu {
-            Button("Use Default System Microphone") {
-                coordinator.updateSettings {
-                    $0.recording.captureMicrophone = true
-                    $0.recording.selectedMicrophoneID = nil
-                }
-            }
-            if !coordinator.availableMicrophones.isEmpty {
+            Picker("Microphone", selection: microphoneChoice) {
+                Text("Off").tag(MicrophoneChoice.off)
+                Text("System Default").tag(MicrophoneChoice.systemDefault)
                 Divider()
-                ForEach(coordinator.availableMicrophones) { mic in
-                    Button(mic.name) {
-                        coordinator.updateSettings {
-                            $0.recording.captureMicrophone = true
-                            $0.recording.selectedMicrophoneID = mic.id
-                        }
-                    }
-                }
+                ForEach(coordinator.availableMicrophones) { Text($0.name).tag(MicrophoneChoice.device($0.id)) }
             }
-            Divider()
-            Button("Turn Off Microphone") {
-                coordinator.updateSettings { $0.recording.captureMicrophone = false }
-            }
+            .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: coordinator.settings.recording.captureMicrophone ? "mic.fill" : "mic.slash.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(coordinator.settings.recording.captureMicrophone ? LakeshotTheme.successEmerald : .secondary)
-                    .frame(width: 18)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Microphone Voice Input")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Text(microphoneSummary)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(LakeshotTheme.elevatedControlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-            )
+            optionLabel(icon: coordinator.settings.recording.captureMicrophone ? "mic.fill" : "mic.slash.fill", title: "Microphone", value: microphoneSummary, iconColor: coordinator.settings.recording.captureMicrophone ? LakeshotTheme.successEmerald : .secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Microphone")
+        .accessibilityValue(microphoneSummary)
     }
 
     private var visualEffectsToggleRow: some View {
@@ -584,7 +533,7 @@ public struct MenuBarPopoverView: View {
             }
 
             effectToggleChip(
-                title: "Click Ripple",
+                title: "Clicks",
                 icon: "target",
                 isActive: coordinator.settings.recording.animateMouseClicks,
                 helpText: "Animate a visible ring whenever you click during recording"
@@ -593,7 +542,7 @@ public struct MenuBarPopoverView: View {
             }
 
             effectToggleChip(
-                title: "Keystrokes",
+                title: "Keys",
                 icon: "keyboard",
                 isActive: coordinator.settings.recording.showKeystrokeHUD,
                 helpText: "Display live typing & shortcuts banner at the bottom of the screen"
@@ -603,6 +552,18 @@ public struct MenuBarPopoverView: View {
                 if enabling {
                     coordinator.ensureAccessibilityForKeystrokes()
                 }
+            }
+
+            let countdown = coordinator.settings.recording.countdownSeconds
+            effectToggleChip(
+                title: countdown == 0 ? "Timer" : "\(countdown) sec",
+                icon: "timer",
+                isActive: countdown > 0,
+                helpText: "Countdown before recording: off, 3 or 5 seconds"
+            ) {
+                let options = RecordingConfiguration.supportedCountdowns
+                let next = ((options.firstIndex(of: countdown) ?? -1) + 1) % options.count
+                coordinator.updateSettings { $0.recording.countdownSeconds = options[next] }
             }
         }
     }
@@ -654,10 +615,11 @@ public struct MenuBarPopoverView: View {
                     .foregroundStyle(LakeshotTheme.accentPrimary)
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
                 Spacer(minLength: 2)
                 if let hint {
                     Text(hint)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -716,7 +678,7 @@ public struct MenuBarPopoverView: View {
 
     private var footerSection: some View {
         HStack {
-            Button("Permissions Setup") {
+            Button("Permissions") {
                 coordinator.openOnboardingWindow()
             }
             .buttonStyle(.plain)
@@ -738,9 +700,9 @@ public struct MenuBarPopoverView: View {
     private var systemAudioSummary: String {
         switch coordinator.settings.recording.systemAudioFilter {
         case .muted:
-            return "Muted (No Internal Audio)"
+            return "Off"
         case .entireSystem:
-            return "All macOS System Audio"
+            return "All sounds"
         case .specificApplication(_, let name):
             return "Only \(name)"
         }
@@ -748,7 +710,7 @@ public struct MenuBarPopoverView: View {
 
     private var microphoneSummary: String {
         guard coordinator.settings.recording.captureMicrophone else {
-            return "Off (Muted)"
+            return "Off"
         }
         if let id = coordinator.settings.recording.selectedMicrophoneID,
            let match = coordinator.availableMicrophones.first(where: { $0.id == id }) {
@@ -756,10 +718,19 @@ public struct MenuBarPopoverView: View {
         }
         return coordinator.availableMicrophones.first(where: \.isDefault)?.name ?? "System Default Mic"
     }
+}
 
-    private func formattedDuration(_ totalSeconds: Int) -> String {
-        let mins = totalSeconds / 60
-        let secs = totalSeconds % 60
-        return String(format: "%02d:%02d", mins, secs)
+/// Gives a scroll view the height of its content, limited to `maxHeight`.
+struct CappedHeightLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let natural = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: natural.width, height: min(natural.height, maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

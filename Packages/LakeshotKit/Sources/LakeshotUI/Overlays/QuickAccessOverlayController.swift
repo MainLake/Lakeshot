@@ -35,9 +35,10 @@ public final class QuickAccessOverlayController {
         dismiss()
         isTimerLocked = false
 
-        let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let panelSize = CGSize(width: 356, height: 266)
-        let origin = Self.calculateOrigin(for: corner, panelSize: panelSize, in: screenFrame)
+        let origin = ScreenPlacement.cornerOrigin(
+            for: corner, panelSize: panelSize, in: ScreenPlacement.activeVisibleFrame
+        )
 
         let panel = NSPanel(
             contentRect: CGRect(origin: origin, size: panelSize),
@@ -100,34 +101,9 @@ public final class QuickAccessOverlayController {
         panel = nil
     }
 
-    private static func calculateOrigin(
-        for corner: PreviewCornerPosition,
-        panelSize: CGSize,
-        in visibleFrame: CGRect
-    ) -> CGPoint {
-        let margin: CGFloat = 22
-        switch corner {
-        case .bottomRight:
-            return CGPoint(
-                x: visibleFrame.maxX - panelSize.width - margin,
-                y: visibleFrame.minY + margin
-            )
-        case .bottomLeft:
-            return CGPoint(
-                x: visibleFrame.minX + margin,
-                y: visibleFrame.minY + margin
-            )
-        case .topRight:
-            return CGPoint(
-                x: visibleFrame.maxX - panelSize.width - margin,
-                y: visibleFrame.maxY - panelSize.height - margin
-            )
-        case .topLeft:
-            return CGPoint(
-                x: visibleFrame.minX + margin,
-                y: visibleFrame.maxY - panelSize.height - margin
-            )
-        }
+    /// Keeps the card reachable after a display is disconnected or changes resolution.
+    public func screenConfigurationDidChange() {
+        if let panel { ScreenPlacement.rescue(panel) }
     }
 
     private func scheduleAutoDismiss(
@@ -164,7 +140,7 @@ private struct QuickAccessCardView: View {
                         Image(systemName: "line.3.horizontal")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.secondary)
-                        Text("Drag bar to reposition · \(artifact.pixelWidth)×\(artifact.pixelHeight)")
+                        Text("\(artifact.pixelWidth)×\(artifact.pixelHeight) px")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -186,6 +162,8 @@ private struct QuickAccessCardView: View {
                 }
                 .buttonStyle(.plain)
                 .help(keepOpenLocked ? "Preview stays open until closed" : "Keep preview open")
+                .accessibilityLabel("Keep preview open")
+                .accessibilityAddTraits(keepOpenLocked ? .isSelected : [])
 
                 Button {
                     onTrigger(.dismiss)
@@ -198,6 +176,7 @@ private struct QuickAccessCardView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Close preview")
+                .accessibilityLabel("Close preview")
             }
 
             // Thumbnail Area (Dedicated to Drag & Drop File out to other apps!)
@@ -212,6 +191,10 @@ private struct QuickAccessCardView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
                     )
+                    // Clipping does not limit clicks: a tall capture would cover the buttons around it.
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTrigger(.annotate) }
+                    .help("Click to edit, or drag into any app")
                     .onDrag {
                         if let dragFileURL {
                             return NSItemProvider(object: dragFileURL as NSURL)
@@ -222,7 +205,7 @@ private struct QuickAccessCardView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "hand.draw.fill")
                         .font(.system(size: 10.5))
-                    Text(feedbackBadge ?? "Drag image to drop into any app")
+                    Text(feedbackBadge ?? "Click to edit · Drag into any app")
                         .font(.system(size: 10.5, weight: .semibold))
                 }
                 .foregroundStyle(.white)
@@ -242,7 +225,7 @@ private struct QuickAccessCardView: View {
             // High-Contrast Labeled Action Row
             HStack(spacing: 6) {
                 actionButton("Copy", icon: "doc.on.doc") {
-                    feedbackBadge = "Copied to Clipboard!"
+                    feedbackBadge = "Copied"
                     onTrigger(.copy)
                 }
                 actionButton("Edit", icon: "pencil.and.outline") {
@@ -252,7 +235,6 @@ private struct QuickAccessCardView: View {
                     onTrigger(.pin)
                 }
                 actionButton("OCR", icon: "text.viewfinder") {
-                    feedbackBadge = "Copied OCR Text!"
                     onTrigger(.ocr)
                 }
                 actionButton("Save", icon: "square.and.arrow.down") {

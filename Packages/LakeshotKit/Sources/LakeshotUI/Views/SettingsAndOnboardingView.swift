@@ -3,7 +3,7 @@ import CoreDomain
 import LakeshotDesignSystem
 import SwiftUI
 
-/// Two-tier Settings UI: Simple Out-of-the-Box defaults + Pro Studio deep hardware, layout & audio controls.
+/// Settings grouped by task: everyday capture options, shortcuts, recording, and video quality.
 public struct LakeshotSettingsView: View {
     private let coordinator: LakeshotCoordinator
     @State private var isConfirmingHistoryClear = false
@@ -14,382 +14,235 @@ public struct LakeshotSettingsView: View {
 
     public var body: some View {
         TabView {
-            generalSettingsTab
-                .tabItem {
-                    Label("General & Preview", systemImage: "sparkles")
-                }
-
-            recordingSimpleTab
-                .tabItem {
-                    Label("Recording & Effects", systemImage: "video.fill")
-                }
-
-            proStudioTab
-                .tabItem {
-                    Label("Pro Studio", systemImage: "cpu.fill")
-                }
+            generalTab.tabItem { Label("General", systemImage: "gearshape") }
+            shortcutsTab.tabItem { Label("Shortcuts", systemImage: "keyboard") }
+            recordingTab.tabItem { Label("Recording", systemImage: "video") }
+            videoQualityTab.tabItem { Label("Video Quality", systemImage: "slider.horizontal.3") }
         }
+        .formStyle(.grouped)
         .padding(18)
-        .frame(width: 630, height: 490)
+        .frame(minWidth: 560, idealWidth: 630, minHeight: 380, idealHeight: 490)
     }
 
-    private var generalSettingsTab: some View {
+    /// Reads and saves one setting.
+    private func setting<Value>(_ keyPath: WritableKeyPath<LakeshotSettings, Value> & Sendable) -> Binding<Value> {
+        Binding(
+            get: { coordinator.settings[keyPath: keyPath] },
+            set: { value in coordinator.updateSettings { $0[keyPath: keyPath] = value } }
+        )
+    }
+
+    private var generalTab: some View {
         Form {
-            Section("Floating Quick Preview & Clipboard") {
-                Toggle(
-                    "Copy captures to Universal Clipboard automatically",
-                    isOn: Binding(
-                        get: { coordinator.settings.copyToClipboardAutomatically },
-                        set: { val in coordinator.updateSettings { $0.copyToClipboardAutomatically = val } }
-                    )
-                )
-
-                Toggle(
-                    "Show movable Floating Quick Preview after capture",
-                    isOn: Binding(
-                        get: { coordinator.settings.showQuickAccessOverlay },
-                        set: { val in coordinator.updateSettings { $0.showQuickAccessOverlay = val } }
-                    )
-                )
-
-                Picker(
-                    "Default Quick Preview Corner",
-                    selection: Binding(
-                        get: { coordinator.settings.previewCorner },
-                        set: { val in coordinator.updateSettings { $0.previewCorner = val } }
-                    )
-                ) {
-                    ForEach(PreviewCornerPosition.allCases, id: \.self) { corner in
-                        Text(corner.displayName).tag(corner)
-                    }
+            Section("After a Capture") {
+                Toggle("Copy to the clipboard", isOn: setting(\.copyToClipboardAutomatically))
+                Toggle("Play a sound", isOn: setting(\.playCaptureSound))
+                Toggle(isOn: setting(\.showQuickAccessOverlay)) {
+                    Text("Show a floating preview")
+                    Text("When off, captures are saved to your folder right away.")
                 }
-
-                Toggle(
-                    "Include macOS window shadow on single/multi-window captures",
-                    isOn: Binding(
-                        get: { coordinator.settings.includeWindowShadow },
-                        set: { val in coordinator.updateSettings { $0.includeWindowShadow = val } }
-                    )
-                )
+                Picker("Preview position", selection: setting(\.previewCorner)) {
+                    ForEach(PreviewCornerPosition.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .disabled(!coordinator.settings.showQuickAccessOverlay)
+                Picker("Hide preview", selection: setting(\.quickOverlayDurationSeconds)) {
+                    ForEach(previewDurations, id: \.self) { seconds in
+                        Text("After \(Int(seconds)) seconds").tag(seconds)
+                    }
+                    Text("Only when I close it").tag(0.0)
+                }
+                .disabled(!coordinator.settings.showQuickAccessOverlay)
             }
 
-            Section("Save Destination Folder") {
+            Section("Images") {
+                Picker("Format", selection: setting(\.defaultImageFormat)) {
+                    ForEach(ImageExportFormat.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                Toggle("Include the shadow in window captures", isOn: setting(\.includeWindowShadow))
+            }
+
+            Section("Save To") {
                 HStack {
-                    Text(coordinator.settings.saveDirectoryPath)
-                        .font(.system(size: 12, design: .monospaced))
+                    Text((coordinator.settings.saveDirectoryPath as NSString).abbreviatingWithTildeInPath)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-
+                        .help(coordinator.settings.saveDirectoryPath)
                     Spacer()
-
-                    Button("Choose Folder...") {
-                        chooseOutputDirectory()
-                    }
+                    Button("Open") { coordinator.revealSaveFolder() }
+                    Button("Choose…") { chooseOutputDirectory() }
                 }
             }
 
-            Section("Recent Captures History") {
-                Toggle(
-                    "Keep recent captures so they can be reopened from the menu",
-                    isOn: Binding(
-                        get: { coordinator.settings.captureHistoryEnabled },
-                        set: { val in coordinator.updateSettings { $0.captureHistoryEnabled = val } }
-                    )
-                )
-
-                Stepper(
-                    "Keep up to \(coordinator.settings.captureHistoryMaxItems) captures",
-                    value: Binding(
-                        get: { coordinator.settings.captureHistoryMaxItems },
-                        set: { val in
-                            coordinator.updateSettings { $0.captureHistoryMaxItems = val }
-                            coordinator.applyCaptureHistoryLimits()
-                        }
-                    ),
-                    in: 5...100,
-                    step: 5
-                )
-                .disabled(!coordinator.settings.captureHistoryEnabled)
-
-                Stepper(
-                    "Remove captures older than \(coordinator.settings.captureHistoryMaxAgeDays) day\(coordinator.settings.captureHistoryMaxAgeDays == 1 ? "" : "s")",
-                    value: Binding(
-                        get: { coordinator.settings.captureHistoryMaxAgeDays },
-                        set: { val in
-                            coordinator.updateSettings { $0.captureHistoryMaxAgeDays = val }
-                            coordinator.applyCaptureHistoryLimits()
-                        }
-                    ),
-                    in: 1...30
-                )
-                .disabled(!coordinator.settings.captureHistoryEnabled)
-
-                HStack {
-                    Text(
-                        coordinator.recentCaptures.isEmpty
-                            ? "No captures stored"
-                            : "\(coordinator.recentCaptures.count) capture\(coordinator.recentCaptures.count == 1 ? "" : "s") stored on this Mac"
-                    )
-                    .foregroundStyle(.secondary)
-
-                    Spacer()
-
-                    Button("Clear History…", role: .destructive) {
-                        isConfirmingHistoryClear = true
-                    }
-                    .disabled(coordinator.recentCaptures.isEmpty)
-                    .confirmationDialog(
-                        "Delete all recent captures?",
-                        isPresented: $isConfirmingHistoryClear
-                    ) {
-                        Button("Delete \(coordinator.recentCaptures.count) Captures", role: .destructive) {
-                            coordinator.clearCaptureHistory()
-                        }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("Captures you already saved to a folder are not affected. This cannot be undone.")
-                    }
-                }
-            }
-
-            GlobalShortcutsSettingsSection(coordinator: coordinator)
+            historySection
 
             LaunchAtLoginSettingsSection(coordinator: coordinator)
         }
-        .formStyle(.grouped)
     }
 
-    private var recordingSimpleTab: some View {
+    /// The offered values plus the saved one, which older versions let the user pick freely.
+    private var previewDurations: [Double] {
+        Set([5, 9, 15, 30, coordinator.settings.quickOverlayDurationSeconds]).filter { $0 > 0 }.sorted()
+    }
+
+    private var historySection: some View {
+        Section("Recent Captures") {
+            Toggle("Keep recent captures in the menu", isOn: setting(\.captureHistoryEnabled))
+
+            Stepper(
+                "Keep up to \(coordinator.settings.captureHistoryMaxItems) captures",
+                value: setting(\.captureHistoryMaxItems), in: 5...100, step: 5
+            )
+            .disabled(!coordinator.settings.captureHistoryEnabled)
+            .onChange(of: coordinator.settings.captureHistoryMaxItems) { coordinator.applyCaptureHistoryLimits() }
+
+            Stepper(
+                "Remove after \(coordinator.settings.captureHistoryMaxAgeDays) day\(coordinator.settings.captureHistoryMaxAgeDays == 1 ? "" : "s")",
+                value: setting(\.captureHistoryMaxAgeDays), in: 1...30
+            )
+            .disabled(!coordinator.settings.captureHistoryEnabled)
+            .onChange(of: coordinator.settings.captureHistoryMaxAgeDays) { coordinator.applyCaptureHistoryLimits() }
+
+            HStack {
+                Text(
+                    coordinator.recentCaptures.isEmpty
+                        ? "No captures stored"
+                        : "\(coordinator.recentCaptures.count) capture\(coordinator.recentCaptures.count == 1 ? "" : "s") stored on this Mac"
+                )
+                .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button("Clear…", role: .destructive) {
+                    isConfirmingHistoryClear = true
+                }
+                .disabled(coordinator.recentCaptures.isEmpty)
+                .confirmationDialog("Delete all recent captures?", isPresented: $isConfirmingHistoryClear) {
+                    Button("Delete All", role: .destructive) { coordinator.clearCaptureHistory() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Captures you already saved to a folder are not affected. This cannot be undone.")
+                }
+            }
+        }
+    }
+
+    private var shortcutsTab: some View {
+        Form { GlobalShortcutsSettingsSection(coordinator: coordinator) }
+    }
+
+    private var recordingTab: some View {
         Form {
-            Section("Cursor, Clicks & Live Typing Overlay") {
-                Toggle(
-                    "Include mouse cursor in video recordings",
-                    isOn: Binding(
-                        get: { coordinator.settings.recording.includeCursor },
-                        set: { val in coordinator.updateSettings { $0.recording.includeCursor = val } }
-                    )
-                )
-
-                Toggle(
-                    "Animate click ripple ring whenever clicking",
-                    isOn: Binding(
-                        get: { coordinator.settings.recording.animateMouseClicks },
-                        set: { val in coordinator.updateSettings { $0.recording.animateMouseClicks = val } }
-                    )
-                )
-
-                HStack {
-                    Toggle(
-                        "Show live Keystroke & Typing HUD at bottom of screen",
-                        isOn: Binding(
-                            get: { coordinator.settings.recording.showKeystrokeHUD },
-                            set: { val in
-                                coordinator.updateSettings { $0.recording.showKeystrokeHUD = val }
-                                if val {
-                                    coordinator.ensureAccessibilityForKeystrokes()
-                                }
-                            }
-                        )
-                    )
-
-                    if coordinator.settings.recording.showKeystrokeHUD && !coordinator.permissionStatus.accessibilityGranted {
-                        Button("Authorize Keystrokes") {
-                            coordinator.ensureAccessibilityForKeystrokes()
+            Section("On Screen") {
+                Picker("Countdown before recording", selection: setting(\.recording.countdownSeconds)) {
+                    ForEach(RecordingConfiguration.supportedCountdowns, id: \.self) { seconds in
+                        Text(seconds == 0 ? "Off" : "\(seconds) seconds").tag(seconds)
+                    }
+                }
+                Toggle("Show the pointer", isOn: setting(\.recording.includeCursor))
+                Toggle(isOn: setting(\.recording.animateMouseClicks)) {
+                    Text("Highlight clicks")
+                    Text("For full screen and area recordings.")
+                }
+                Toggle(isOn: Binding(
+                    get: { coordinator.settings.recording.showKeystrokeHUD },
+                    set: { value in
+                        coordinator.updateSettings { $0.recording.showKeystrokeHUD = value }
+                        if value { coordinator.ensureAccessibilityForKeystrokes() }
+                    }
+                )) {
+                    Text("Show the keys I press")
+                    Text("For full screen and area recordings. Needs the Accessibility permission.")
+                }
+                if coordinator.settings.recording.showKeystrokeHUD {
+                    if !coordinator.permissionStatus.accessibilityGranted {
+                        HStack {
+                            Label("Accessibility permission is off, so keys are not shown.", systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("Allow…") { coordinator.ensureAccessibilityForKeystrokes() }
+                                .controlSize(.small)
                         }
-                        .controlSize(.small)
                     }
-                }
-
-                Picker(
-                    "Default Keystroke HUD Position (Also Draggable Live)",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.keystrokeHUDPosition },
-                        set: { val in coordinator.updateSettings { $0.recording.keystrokeHUDPosition = val } }
-                    )
-                ) {
-                    ForEach(KeystrokeHUDPosition.allCases, id: \.self) { pos in
-                        Text(pos.displayName).tag(pos)
+                    Picker("Position of the keys", selection: setting(\.recording.keystrokeHUDPosition)) {
+                        ForEach(KeystrokeHUDPosition.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
                 }
             }
 
-            Section("Multi-Window Recording Mode (2+ Windows)") {
-                Picker(
-                    "Multi-Window Video Output",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.multiWindowOutputMode },
-                        set: { val in coordinator.updateSettings { $0.recording.multiWindowOutputMode = val } }
-                    )
-                ) {
-                    ForEach(MultiWindowRecordingOutputMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+            Section("Audio") {
+                Toggle("Record the microphone", isOn: setting(\.recording.captureMicrophone))
+                Picker("Audio tracks", selection: setting(\.recording.audioMixMode)) {
+                    ForEach(AudioTrackMixMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
 
-            Section("Meetings & Voice Audio") {
-                Toggle(
-                    "Record Microphone Voice",
-                    isOn: Binding(
-                        get: { coordinator.settings.recording.captureMicrophone },
-                        set: { val in coordinator.updateSettings { $0.recording.captureMicrophone = val } }
-                    )
-                )
-
-                Picker(
-                    "Audio Track Layout",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.audioMixMode },
-                        set: { val in coordinator.updateSettings { $0.recording.audioMixMode = val } }
-                    )
-                ) {
-                    ForEach(AudioTrackMixMode.allCases, id: \.self) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
+            Section("Several Windows") {
+                Picker("Save as", selection: setting(\.recording.multiWindowOutputMode)) {
+                    ForEach(MultiWindowRecordingOutputMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
-    private var proStudioTab: some View {
+    private var videoQualityTab: some View {
         Form {
-            Section("Video Resolution & Quality Control") {
-                Picker(
-                    "Recording Resolution",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.resolutionPreset },
-                        set: { val in coordinator.updateSettings { $0.recording.resolutionPreset = val } }
-                    )
-                ) {
-                    ForEach(RecordingResolutionPreset.allCases, id: \.self) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
+            Section("Picture") {
+                Picker("Resolution", selection: setting(\.recording.resolutionPreset)) {
+                    ForEach(RecordingResolutionPreset.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-
                 if coordinator.settings.recording.resolutionPreset == .customDimensions {
-                    HStack(spacing: 12) {
-                        Text("Custom Max Bounds (px):")
-                            .font(.system(size: 12, weight: .medium))
-
-                        TextField(
-                            "Width",
-                            value: Binding(
-                                get: { coordinator.settings.recording.customMaxWidth },
-                                set: { val in coordinator.updateSettings { $0.recording.customMaxWidth = max(320, min(7680, val)) } }
-                            ),
-                            format: .number
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 86)
-
-                        Text("×")
-
-                        TextField(
-                            "Height",
-                            value: Binding(
-                                get: { coordinator.settings.recording.customMaxHeight },
-                                set: { val in coordinator.updateSettings { $0.recording.customMaxHeight = max(240, min(4320, val)) } }
-                            ),
-                            format: .number
-                        )
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 86)
+                    LabeledContent("Largest size (pixels)") {
+                        HStack(spacing: 6) {
+                            dimensionField("Width", \.recording.customMaxWidth, 320...7680)
+                            Text("×")
+                            dimensionField("Height", \.recording.customMaxHeight, 240...4320)
+                        }
                     }
                 }
-
-                Picker(
-                    "Bitrate / Quality Profile",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.qualityPreset },
-                        set: { val in coordinator.updateSettings { $0.recording.qualityPreset = val } }
-                    )
-                ) {
-                    ForEach(RecordingQualityPreset.allCases, id: \.self) { q in
-                        Text(q.displayName).tag(q)
-                    }
+                Picker("Frame rate", selection: setting(\.recording.framesPerSecond)) {
+                    ForEach(RecordingConfiguration.supportedFrameRates, id: \.self) { Text("\($0) FPS").tag($0) }
                 }
-
-                Picker(
-                    "Video Container File Format",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.containerFormat },
-                        set: { val in coordinator.updateSettings { $0.recording.containerFormat = val } }
-                    )
-                ) {
-                    ForEach(VideoContainerFormat.allCases, id: \.self) { fmt in
-                        Text(fmt.displayName).tag(fmt)
-                    }
+                Picker("Quality", selection: setting(\.recording.qualityPreset)) {
+                    ForEach(RecordingQualityPreset.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
 
-            Section("Apple Silicon VideoToolbox Hardware Encoder") {
-                Picker(
-                    "Hardware Video Codec",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.codec },
-                        set: { val in coordinator.updateSettings { $0.recording.codec = val } }
-                    )
-                ) {
-                    ForEach(HardwareVideoCodec.allCases, id: \.self) { codec in
-                        Text(codec.displayName).tag(codec)
-                    }
+            Section("File") {
+                Picker("Format", selection: setting(\.recording.containerFormat)) {
+                    ForEach(VideoContainerFormat.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-
-                Picker(
-                    "Target Frame Rate",
-                    selection: Binding(
-                        get: { coordinator.settings.recording.framesPerSecond },
-                        set: { val in coordinator.updateSettings { $0.recording.framesPerSecond = val } }
-                    )
-                ) {
-                    Text("15 FPS (Static Presentations & Ultra-Long Calls)").tag(15)
-                    Text("24 FPS (Cinematic)").tag(24)
-                    Text("30 FPS (Meetings & Maximum Battery)").tag(30)
-                    Text("60 FPS (Smooth UI Demos & Motion — Default)").tag(60)
-                    Text("120 FPS (ProMotion Display Capture)").tag(120)
-                }
-            }
-
-            Section("Still Image Pipeline") {
-                Picker(
-                    "Image Export Format",
-                    selection: Binding(
-                        get: { coordinator.settings.defaultImageFormat },
-                        set: { val in coordinator.updateSettings { $0.defaultImageFormat = val } }
-                    )
-                ) {
-                    ForEach(ImageExportFormat.allCases, id: \.self) { fmt in
-                        Text(fmt.displayName).tag(fmt)
-                    }
-                }
-
-                Slider(
-                    value: Binding(
-                        get: { coordinator.settings.quickOverlayDurationSeconds },
-                        set: { val in coordinator.updateSettings { $0.quickOverlayDurationSeconds = val } }
-                    ),
-                    in: 4...20,
-                    step: 1
-                ) {
-                    Text("Quick Preview Auto-Hide (\(Int(coordinator.settings.quickOverlayDurationSeconds))s)")
+                Picker("Codec", selection: setting(\.recording.codec)) {
+                    ForEach(HardwareVideoCodec.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func dimensionField(
+        _ title: String, _ keyPath: WritableKeyPath<LakeshotSettings, Int> & Sendable, _ range: ClosedRange<Int>
+    ) -> some View {
+        TextField(title, value: Binding(
+            get: { coordinator.settings[keyPath: keyPath] },
+            set: { value in
+                coordinator.updateSettings { $0[keyPath: keyPath] = min(max(value, range.lowerBound), range.upperBound) }
+            }
+        ), format: .number.grouping(.never))
+        .labelsHidden()
+        .textFieldStyle(.roundedBorder)
+        .frame(width: 76)
     }
 
     private func chooseOutputDirectory() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Select Destination"
-        if panel.runModal() == .OK, let selectedURL = panel.url {
-            coordinator.updateSettings {
-                $0.saveDirectoryPath = selectedURL.path
-            }
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: coordinator.settings.saveDirectoryPath, isDirectory: true)
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let url = panel.url {
+            coordinator.updateSettings { $0.saveDirectoryPath = url.path }
         }
     }
 }
@@ -419,7 +272,7 @@ public struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Welcome to Lakeshot")
                         .font(.system(size: 20, weight: .bold))
-                    Text("Native, open-source screenshots & multi-window recorder for Apple Silicon.")
+                    Text("Screenshots and screen recording, always in your menu bar.")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
@@ -429,54 +282,65 @@ public struct OnboardingView: View {
 
             permissionStepRow(
                 step: "1",
-                title: "Screen & System Audio Capture (Required)",
-                subtitle: "Enables Retina screenshots, hidden-window picker, and per-app audio.",
+                title: "Screen & System Audio (Required)",
+                subtitle: "To take screenshots and record the screen.",
                 isGranted: coordinator.permissionStatus.screenCaptureGranted,
-                buttonTitle: "Grant Screen Access"
+                buttonTitle: "Allow…"
             ) {
                 coordinator.requestScreenPermission()
             }
 
             permissionStepRow(
                 step: "2",
-                title: "Microphone Voice Input (Recommended)",
-                subtitle: "Records your voice alongside Zoom, Meet, or system audio.",
+                title: "Microphone (Optional)",
+                subtitle: "To record your voice.",
                 isGranted: coordinator.permissionStatus.microphoneGranted,
-                buttonTitle: "Grant Microphone"
+                buttonTitle: "Allow…"
             ) {
                 coordinator.requestMicrophonePermission()
             }
 
             permissionStepRow(
                 step: "3",
-                title: "Accessibility for Keystroke HUD (Optional)",
-                subtitle: "Only needed if you enable live typing & shortcut display during videos.",
+                title: "Accessibility (Optional)",
+                subtitle: "To show the keys you press in your recordings.",
                 isGranted: coordinator.permissionStatus.accessibilityGranted,
-                buttonTitle: "Enable Keystrokes"
+                buttonTitle: "Allow…"
             ) {
                 coordinator.ensureAccessibilityForKeystrokes()
             }
 
             Spacer()
 
-            HStack {
-                Button("Refresh Status") {
-                    Task { await coordinator.refreshSystemContext() }
+            HStack(spacing: 10) {
+                if coordinator.permissionStatus.screenCaptureGranted {
+                    Label("Click \(Image(systemName: "camera.aperture")) in the menu bar, or press \(coordinator.shortcutLabel(for: .captureArea))", systemImage: "lightbulb")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Start Using Lakeshot", action: onDone)
+                        .buttonStyle(.borderedProminent)
+                        .tint(LakeshotTheme.accentPrimary)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Text("Turned it on in System Settings and still not active? Reopen Lakeshot.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Later", action: onDone)
+                    Button("Reopen Lakeshot") { coordinator.relaunch() }
                 }
-
-                Spacer()
-
-                Button("Start Using Lakeshot") {
-                    onDone()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(LakeshotTheme.accentPrimary)
             }
         }
         .padding(24)
-        .frame(width: 540, height: 460)
+        .frame(width: 540, height: 400)
         .task {
-            await coordinator.refreshSystemContext()
+            // Permissions change in System Settings, so keep looking while this window is open.
+            while !Task.isCancelled {
+                await coordinator.refreshPermissionStatus()
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 

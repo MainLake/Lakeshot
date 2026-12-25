@@ -38,7 +38,7 @@ public actor ScreenCaptureKitScrollingEngine: ScrollingCaptureEngineProtocol {
         }
         await cancelScrollingCapture()
 
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        let content = try await ScreenCaptureCalls.content(onScreenOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == request.displayID }) else {
             throw LakeshotError.noDisplayAvailable
         }
@@ -52,12 +52,12 @@ public actor ScreenCaptureKitScrollingEngine: ScrollingCaptureEngineProtocol {
 
         // Excluding the whole application also hides panels that Lakeshot opens after this point
         // (region frame, Done/Cancel controls).
-        let ownBundleID = Bundle.main.bundleIdentifier
+        let ownProcessID = ProcessInfo.processInfo.processIdentifier
         let filter: SCContentFilter
-        if let ownApplication = content.applications.first(where: { $0.bundleIdentifier == ownBundleID }) {
+        if let ownApplication = content.applications.first(where: { $0.processID == ownProcessID }) {
             filter = SCContentFilter(display: display, excludingApplications: [ownApplication], exceptingWindows: [])
         } else {
-            let ownWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == ownBundleID }
+            let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownProcessID }
             filter = SCContentFilter(display: display, excludingWindows: ownWindows)
         }
 
@@ -68,10 +68,7 @@ public actor ScreenCaptureKitScrollingEngine: ScrollingCaptureEngineProtocol {
         configuration.showsCursor = false
         configuration.capturesAudio = false
 
-        let firstFrame = try await SCScreenshotManager.captureImage(
-            contentFilter: filter,
-            configuration: configuration
-        )
+        let firstFrame = try await ScreenCaptureCalls.image(filter, configuration)
 
         var newSession = Session(
             id: UUID(),
@@ -133,10 +130,7 @@ public actor ScreenCaptureKitScrollingEngine: ScrollingCaptureEngineProtocol {
               !current.stitcher.hasReachedHeightLimit else {
             return
         }
-        guard let frame = try? await SCScreenshotManager.captureImage(
-            contentFilter: current.filter,
-            configuration: current.configuration
-        ) else {
+        guard let frame = try? await ScreenCaptureCalls.image(current.filter, current.configuration) else {
             return
         }
         // The actor was free while the screenshot was taken: the session may be gone or replaced.

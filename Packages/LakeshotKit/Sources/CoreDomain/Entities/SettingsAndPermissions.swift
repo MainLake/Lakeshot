@@ -5,6 +5,7 @@ public struct LakeshotSettings: Sendable, Equatable, Codable {
     public var defaultImageFormat: ImageExportFormat
     public var copyToClipboardAutomatically: Bool
     public var showQuickAccessOverlay: Bool
+    /// 0 keeps the preview on screen until it is closed.
     public var quickOverlayDurationSeconds: Double
     public var previewCorner: PreviewCornerPosition
     public var includeWindowShadow: Bool

@@ -11,32 +11,46 @@ extension MacClipboardAndExportService {
     /// is mapped through `VNRecognizedText.boundingBox(for:)` so only the match is covered, not the line.
     public func locateSensitiveRegions(in image: CGImage) async throws -> [SensitiveRegion] {
         try await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            request.automaticallyDetectsLanguage = false
-            request.recognitionLanguages = ["en-US", "es-ES"]
-
-            let handler = VNImageRequestHandler(cgImage: image, options: [:])
-            try handler.perform([request])
-
-            let fragments: [SensitiveTextFragment] = (request.results ?? []).compactMap { observation in
-                guard let candidate = observation.topCandidates(1).first else { return nil }
-                return SensitiveTextFragment(
-                    text: candidate.string,
-                    normalizedRect: Self.topLeftRect(fromVision: observation.boundingBox),
-                    rectResolver: { range in
-                        guard let box = try? candidate.boundingBox(for: range)?.boundingBox else { return nil }
-                        return Self.topLeftRect(fromVision: box)
-                    }
-                )
+            let parts = try TextRecognizer.observations(in: image) { request in
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                request.automaticallyDetectsLanguage = false
+                request.recognitionLanguages = ["en-US", "es-ES"]
             }
-            return SensitiveDataDetector().detect(in: fragments)
+            let size = CGSize(width: image.width, height: image.height)
+            // Each tile is scanned completely: covering something twice is harmless, missing it is not.
+            let regions = parts.flatMap { part in
+                let normalized: (CGRect) -> CGRect = { box in
+                    let rect = TextRecognizer.pixelRect(box, in: part.tile)
+                    return CGRect(
+                        x: rect.minX / size.width, y: rect.minY / size.height,
+                        width: rect.width / size.width, height: rect.height / size.height
+                    )
+                }
+                return SensitiveDataDetector().detect(in: zip(part.texts, part.boxes).map { text, box in
+                    SensitiveTextFragment(
+                        text: text.string,
+                        normalizedRect: normalized(box),
+                        rectResolver: { range in (try? text.boundingBox(for: range)?.boundingBox).map(normalized) }
+                    )
+                })
+            }
+            return parts.count > 1 ? Self.withoutRepeats(regions) : regions
         }.value
     }
 
-    /// Vision uses a bottom-left normalized origin; the editor uses top-left.
-    private static func topLeftRect(fromVision box: CGRect) -> CGRect {
-        CGRect(x: box.minX, y: 1.0 - box.maxY, width: box.width, height: box.height)
+    /// Keeps the larger region when neighbor tiles found the same data.
+    static func withoutRepeats(_ regions: [SensitiveRegion]) -> [SensitiveRegion] {
+        var kept: [SensitiveRegion] = []
+        for region in regions.sorted(by: { $0.normalizedRect.width > $1.normalizedRect.width }) {
+            let rect = region.normalizedRect
+            let isRepeat = kept.contains { other in
+                let shared = other.normalizedRect.intersection(rect)
+                return other.category == region.category && !shared.isNull
+                    && shared.width * shared.height > 0.7 * rect.width * rect.height
+            }
+            if !isRepeat { kept.append(region) }
+        }
+        return kept
     }
 }

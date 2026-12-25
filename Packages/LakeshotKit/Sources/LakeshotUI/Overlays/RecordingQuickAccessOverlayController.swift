@@ -6,6 +6,7 @@ import SwiftUI
 
 /// Actions triggered from the floating card shown after a recording is saved.
 public enum RecordingOverlayAction: Sendable {
+    case open
     case revealInFinder
     case copyFile
     case trim
@@ -33,9 +34,10 @@ public final class RecordingQuickAccessOverlayController {
         dismiss()
         isTimerLocked = false
 
-        let screenFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let panelSize = CGSize(width: 356, height: 250)
-        let origin = Self.calculateOrigin(for: corner, panelSize: panelSize, in: screenFrame)
+        let origin = ScreenPlacement.cornerOrigin(
+            for: corner, panelSize: panelSize, in: ScreenPlacement.activeVisibleFrame
+        )
 
         let panel = NSPanel(
             contentRect: CGRect(origin: origin, size: panelSize),
@@ -98,25 +100,9 @@ public final class RecordingQuickAccessOverlayController {
         panel = nil
     }
 
-    private static func calculateOrigin(
-        for corner: PreviewCornerPosition,
-        panelSize: CGSize,
-        in visibleFrame: CGRect
-    ) -> CGPoint {
-        let margin: CGFloat = 22
-        switch corner {
-        case .bottomRight:
-            return CGPoint(x: visibleFrame.maxX - panelSize.width - margin, y: visibleFrame.minY + margin)
-        case .bottomLeft:
-            return CGPoint(x: visibleFrame.minX + margin, y: visibleFrame.minY + margin)
-        case .topRight:
-            return CGPoint(
-                x: visibleFrame.maxX - panelSize.width - margin,
-                y: visibleFrame.maxY - panelSize.height - margin
-            )
-        case .topLeft:
-            return CGPoint(x: visibleFrame.minX + margin, y: visibleFrame.maxY - panelSize.height - margin)
-        }
+    /// Keeps the card reachable after a display is disconnected or changes resolution.
+    public func screenConfigurationDidChange() {
+        if let panel { ScreenPlacement.rescue(panel) }
     }
 
     private func scheduleAutoDismiss(
@@ -195,6 +181,8 @@ private struct RecordingQuickAccessCardView: View {
                 }
                 .buttonStyle(.plain)
                 .help(keepOpenLocked ? "Card stays open until closed" : "Keep card open")
+                .accessibilityLabel("Keep card open")
+                .accessibilityAddTraits(keepOpenLocked ? .isSelected : [])
 
                 Button {
                     onTrigger(.dismiss)
@@ -207,6 +195,7 @@ private struct RecordingQuickAccessCardView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Close card")
+                .accessibilityLabel("Close card")
             }
 
             // Video thumbnail (drag it out to drop the video file into any app)
@@ -226,10 +215,12 @@ private struct RecordingQuickAccessCardView: View {
                             .foregroundStyle(.white, Color.black.opacity(0.55))
                             .allowsHitTesting(false)
                     )
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTrigger(.open) }
                     .onDrag {
                         NSItemProvider(object: summary.fileURL as NSURL)
                     }
-                    .help("Drag to drop \(summary.fileURL.lastPathComponent) into any app")
+                    .help("Click to play, or drag \(summary.fileURL.lastPathComponent) into any app")
 
                 HStack(spacing: 5) {
                     Image(systemName: feedbackBadge == nil ? "film" : "checkmark")
@@ -254,11 +245,11 @@ private struct RecordingQuickAccessCardView: View {
 
             // High-Contrast Labeled Action Row
             HStack(spacing: 6) {
-                actionButton("Reveal in Finder", icon: "folder", hugsTitle: true) {
+                actionButton("Show in Finder", icon: "folder", hugsTitle: true) {
                     onTrigger(.revealInFinder)
                 }
                 actionButton("Copy file", icon: "doc.on.doc") {
-                    feedbackBadge = "File copied to Clipboard!"
+                    feedbackBadge = "File copied"
                     onTrigger(.copyFile)
                 }
                 actionButton("Trim", icon: "scissors") {

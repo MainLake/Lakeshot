@@ -21,8 +21,59 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
     private var outputs: [(writer: FinishableAssetWriter, url: URL)] = []
     private var strongStreamOutputs: [NSObject] = []
     private var activeAudioMixMode: AudioTrackMixMode = .smartMixSingleTrack
+    private var interruptionHandler: (@Sendable () -> Void)?
+    /// Streams that still deliver video. The session is interrupted when none is left.
+    private var liveVideoStreams: Set<ObjectIdentifier> = []
+    /// Display stream and display whose filter must follow Lakeshot's own overlay windows.
+    private var displayStream: (stream: SCStream, displayID: CGDirectDisplayID)?
 
     public init() {}
+
+    public func setInterruptionHandler(_ handler: @escaping @Sendable () -> Void) {
+        interruptionHandler = handler
+    }
+
+    public func refreshRecordedOverlays() async {
+        guard phase == .recording, let (stream, displayID) = displayStream,
+              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+              let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+        try? await stream.updateContentFilter(Self.displayVideoFilter(display: display, content: content))
+    }
+
+    /// Everything on the display except Lakeshot, whose effect overlays (ripples, keystrokes) are kept.
+    /// Excluding the application also hides its panels opened later, such as the menu used to stop.
+    private static func displayVideoFilter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let ownWindows = content.windows.filter { $0.owningApplication?.bundleIdentifier == ownBundleID }
+        guard let ownBundleID,
+              let ownApplication = content.applications.first(where: { $0.bundleIdentifier == ownBundleID }) else {
+            return SCContentFilter(
+                display: display, excludingWindows: ownWindows.filter { $0.title != kRecordedEffectOverlayTitle }
+            )
+        }
+        return SCContentFilter(
+            display: display,
+            excludingApplications: [ownApplication],
+            exceptingWindows: ownWindows.filter { $0.title == kRecordedEffectOverlayTitle }
+        )
+    }
+
+    private func makeVideoStream(filter: SCContentFilter, configuration: SCStreamConfiguration) -> SCStream {
+        let monitor = StreamStopMonitor { [weak self] id in
+            Task { await self?.videoStreamStopped(id) }
+        }
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: monitor)
+        // SCStream does not retain its delegate.
+        strongStreamOutputs.append(monitor)
+        liveVideoStreams.insert(ObjectIdentifier(stream))
+        return stream
+    }
+
+    private func videoStreamStopped(_ id: ObjectIdentifier) {
+        // Closing one of several windows keeps the others recording.
+        guard liveVideoStreams.remove(id) != nil, liveVideoStreams.isEmpty, phase == .recording else { return }
+        interruptionHandler?()
+    }
 
     public var isRecording: Bool {
         phase == .recording
@@ -82,7 +133,9 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             )
         }
 
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        let content = try await withDeadline(.seconds(6)) {
+            try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        }
         guard !content.displays.isEmpty else {
             throw LakeshotError.noDisplayAvailable
         }
@@ -96,8 +149,13 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         }
 
         func resolveDisplay(containing window: SCWindow) throws -> (SCDisplay, CGFloat) {
-            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
-            let hostID = content.displays.first(where: { $0.frame.contains(center) })?.displayID
+            // The display showing most of the window, also when its center is off-screen.
+            func visibleArea(_ display: SCDisplay) -> CGFloat {
+                let overlap = display.frame.intersection(window.frame)
+                return overlap.isNull ? 0 : overlap.width * overlap.height
+            }
+            let hostID = content.displays.max { visibleArea($0) < visibleArea($1) }
+                .flatMap { visibleArea($0) > 0 ? $0.displayID : nil }
             return try resolveDisplay(preferredID: hostID ?? displayContext.pointerDisplayID)
         }
 
@@ -107,7 +165,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         let writerQueue = DispatchQueue(label: "com.mainlake.lakeshot.hardware.writer", qos: .userInteractive)
 
         let recordSystemAudio = configuration.systemAudioFilter != .muted
-        let recordMic = configuration.captureMicrophone && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        // Desktop Macs may have no microphone at all: record without voice instead of failing.
+        let recordMic = configuration.captureMicrophone
+            && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            && AVCaptureDevice.default(for: .audio) != nil
 
         let fileExt = configuration.containerFormat.fileExtension
         activeAudioMixMode = configuration.audioMixMode
@@ -205,7 +266,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                         outputMode: outputMode,
                         scDisplay: scDisplay,
                         content: content,
-                        scaleFactor: scaleFactor,
+                        windowScale: { try resolveDisplay(containing: $0).1 },
                         configuration: configuration,
                         recordSystemAudio: recordSystemAudio,
                         recordMic: recordMic,
@@ -216,6 +277,8 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
                 }
             }
             phase = .recording
+            // The display may have disappeared between starting the streams and this point.
+            if liveVideoStreams.isEmpty { interruptionHandler?() }
         } catch {
             // A failed start must not leave the microphone live or half-built outputs retained.
             await abandonFailedStart()
@@ -230,7 +293,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             micCaptureSession = nil
         }
         for stream in activeStreams {
-            try? await stream.stopCapture()
+            try? await withDeadline(.seconds(5)) { try await stream.stopCapture() }
         }
         for output in outputs {
             await output.writer.cancelWriting()
@@ -243,6 +306,8 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         activeStreams.removeAll()
         outputs.removeAll()
         strongStreamOutputs.removeAll()
+        liveVideoStreams.removeAll()
+        displayStream = nil
         micCaptureSession = nil
     }
 
@@ -255,9 +320,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             phase = .idle
         }
 
+        let stopTime = CMClockGetTime(CMClockGetHostTimeClock())
         micCaptureSession?.stopRunning()
         for stream in activeStreams {
-            try? await stream.stopCapture()
+            try? await withDeadline(.seconds(5)) { try await stream.stopCapture() }
         }
 
         // Finish every writer even if one fails, so a single empty window never corrupts the other files.
@@ -265,7 +331,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         var firstError: Error?
         for (writer, url) in outputs {
             do {
-                try await writer.finishWriting()
+                try await writer.finishWriting(at: stopTime)
                 finishedURLs.append(url)
             } catch {
                 if firstError == nil { firstError = error }
@@ -309,12 +375,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             filter = SCContentFilter(desktopIndependentWindow: singleWindow)
             sourcePointSize = singleWindow.frame.size
         } else {
-            filter = try makeDisplayFilterWithAudioPolicy(
-                scDisplay: scDisplay,
-                content: content,
-                audioFilter: .muted,
-                ownBundleID: ownBundleID
-            )
+            filter = Self.displayVideoFilter(display: scDisplay, content: content)
             if let cropRect, cropRect.width >= 32, cropRect.height >= 32 {
                 sourcePointSize = cropRect.size
             } else {
@@ -361,7 +422,8 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         var launchedStreams: [SCStream] = []
         outputs.append((writer, outputURL))
 
-        let videoStream = SCStream(filter: filter, configuration: streamConfig, delegate: nil)
+        let videoStream = makeVideoStream(filter: filter, configuration: streamConfig)
+        if singleWindow == nil { displayStream = (videoStream, scDisplay.displayID) }
         try videoStream.addStreamOutput(writer, type: .screen, sampleHandlerQueue: writerQueue)
         if streamConfig.capturesAudio {
             try videoStream.addStreamOutput(writer, type: .audio, sampleHandlerQueue: writerQueue)
@@ -394,7 +456,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
 
         self.strongStreamOutputs.append(writer)
         for stream in launchedStreams {
-            try await stream.startCapture()
+            try await withDeadline(.seconds(10)) { try await stream.startCapture() }
             activeStreams.append(stream)
         }
     }
@@ -407,7 +469,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         outputMode: MultiWindowRecordingOutputMode,
         scDisplay: SCDisplay,
         content: SCShareableContent,
-        scaleFactor: CGFloat,
+        windowScale: (SCWindow) throws -> CGFloat,
         configuration: RecordingConfiguration,
         recordSystemAudio: Bool,
         recordMic: Bool,
@@ -469,9 +531,10 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         var launchedStreams: [SCStream] = []
 
         for (index, win) in windows.enumerated() {
+            // Each window keeps the sharpness of the display it is on.
             let resolvedWin = configuration.resolveOutputDimensions(
                 sourcePointSize: win.frame.size,
-                scaleFactor: scaleFactor
+                scaleFactor: try windowScale(win)
             )
             let winW = resolvedWin.width
             let winH = resolvedWin.height
@@ -518,7 +581,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
             winConfig.pixelFormat = kCVPixelFormatType_32BGRA
             winConfig.capturesAudio = false
 
-            let winStream = SCStream(filter: winFilter, configuration: winConfig, delegate: nil)
+            let winStream = makeVideoStream(filter: winFilter, configuration: winConfig)
             try winStream.addStreamOutput(forwarder, type: .screen, sampleHandlerQueue: writerQueue)
             launchedStreams.append(winStream)
         }
@@ -551,7 +614,7 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         }
 
         for stream in launchedStreams {
-            try await stream.startCapture()
+            try await withDeadline(.seconds(10)) { try await stream.startCapture() }
             activeStreams.append(stream)
         }
     }
@@ -633,10 +696,6 @@ public actor HardwareScreenRecorder: ScreenRecordingEngineProtocol {
         return session
     }
 
-    private func evenDimension(_ value: Int) -> Int {
-        max(64, value - (value % 2))
-    }
-
     private func sanitizeFilename(_ raw: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         return raw.components(separatedBy: invalid).joined(separator: "-")
@@ -671,6 +730,12 @@ final class RecordingTimeline {
         start = pts
     }
 
+    /// One frame after the last one. Without an explicit end, AVAssetWriter gives the last frame the length
+    /// of the gap before it, which doubles the video when the screen stayed still.
+    func videoEnd(fps: Int) -> CMTime? {
+        last[.video].map { $0 + CMTime(value: 1, timescale: CMTimeScale(max(1, fps))) }
+    }
+
     func record(_ success: Bool, at pts: CMTime, on track: Track) {
         if success { last[track] = pts } else { failed = true }
     }
@@ -684,7 +749,26 @@ final class RecordingTimeline {
 
 protocol FinishableAssetWriter: Sendable {
     func cancelWriting() async
-    func finishWriting() async throws
+    /// Closes the file. `stopTime` (host clock) extends the last frame until the moment the user stopped:
+    /// ScreenCaptureKit sends nothing while the screen is still, so the video would otherwise end early.
+    func finishWriting(at stopTime: CMTime?) async throws
+}
+
+extension FinishableAssetWriter {
+    func finishWriting() async throws { try await finishWriting(at: nil) }
+}
+
+/// Reports when macOS ends a stream on its own.
+private final class StreamStopMonitor: NSObject, SCStreamDelegate, @unchecked Sendable {
+    private let onStop: @Sendable (ObjectIdentifier) -> Void
+
+    init(onStop: @escaping @Sendable (ObjectIdentifier) -> Void) {
+        self.onStop = onStop
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onStop(ObjectIdentifier(stream))
+    }
 }
 
 protocol AudioSampleReceiver: AnyObject {
@@ -763,6 +847,7 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
     private let canvasHeight: Int
     private let minFrameIntervalSeconds: Double
     private let queue: DispatchQueue
+    private let fps: Int
 
     private var latestFrames: [Int: CIImage] = [:]
     private let timeline = RecordingTimeline()
@@ -789,6 +874,7 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
         self.canvasHeight = canvasHeight
         self.minFrameIntervalSeconds = 1.0 / Double(max(15, fps)) * 0.85
         self.queue = queue
+        self.fps = fps
         let avFileType: AVFileType = (containerFormat == .mp4) ? .mp4 : .mov
         self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: avFileType)
 
@@ -900,21 +986,25 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
                 timeline.begin(at: pts)
             }
 
-            guard videoInput.isReadyForMoreMediaData,
-                  let pool = pixelBufferAdaptor.pixelBufferPool else { return }
-
-            var outBuffer: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outBuffer) == kCVReturnSuccess,
-                  let pixelBuffer = outBuffer else { return }
-
-            let composed = composeCurrentLayout()
-            ciContext.render(composed, to: pixelBuffer)
-            let appended = pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: pts)
-            timeline.record(appended, at: pts, on: .video)
-            if appended {
+            if composeFrame(at: pts) {
                 lastComposedTimeSeconds = ptsSeconds
             }
         }
+    }
+
+    @discardableResult
+    private func composeFrame(at time: CMTime) -> Bool {
+        guard assetWriter.status == .writing, videoInput.isReadyForMoreMediaData,
+              let pool = pixelBufferAdaptor.pixelBufferPool else { return false }
+
+        var outBuffer: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outBuffer) == kCVReturnSuccess,
+              let pixelBuffer = outBuffer else { return false }
+
+        ciContext.render(composeCurrentLayout(), to: pixelBuffer)
+        let appended = pixelBufferAdaptor.append(pixelBuffer, withPresentationTime: time)
+        timeline.record(appended, at: time, on: .video)
+        return appended
     }
 
     func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -934,10 +1024,13 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
         }
     }
 
-    func finishWriting() async throws {
+    func finishWriting(at stopTime: CMTime?) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 self.isFinishing = true
+                if let stopTime, self.timeline.accepts(stopTime, on: .video), self.timeline.last[.video] != nil {
+                    self.composeFrame(at: stopTime)
+                }
                 self.latestFrames.removeAll()
                 self.ciContext.clearCaches()
 
@@ -954,6 +1047,9 @@ final class MultiWindowStudioCompositor: NSObject, FinishableAssetWriter, AudioS
                 self.videoInput.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.micAudioInput?.markAsFinished()
+                if stopTime != nil, let end = self.timeline.videoEnd(fps: self.fps) {
+                    self.assetWriter.endSession(atSourceTime: end)
+                }
 
                 self.assetWriter.finishWriting {
                     if self.assetWriter.status != .completed {
@@ -1023,9 +1119,11 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
     private let systemAudioInput: AVAssetWriterInput?
     private let micAudioInput: AVAssetWriterInput?
     private let queue: DispatchQueue
+    private let fps: Int
 
     private let timeline = RecordingTimeline()
     private var isFinishing = false
+    private var lastScreenSample: CMSampleBuffer?
 
     init(
         outputURL: URL,
@@ -1040,6 +1138,7 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
         queue: DispatchQueue
     ) throws {
         self.queue = queue
+        self.fps = fps
         let avFileType: AVFileType = (containerFormat == .mp4) ? .mp4 : .mov
         self.assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: avFileType)
 
@@ -1132,8 +1231,21 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
             }
             if videoInput.isReadyForMoreMediaData {
                 timeline.record(videoInput.append(sampleBuffer), at: pts, on: .video)
+                lastScreenSample = sampleBuffer
             }
         }
+    }
+
+    private func repeatLastFrame(at time: CMTime) {
+        guard let last = lastScreenSample, assetWriter.status == .writing,
+              timeline.accepts(time, on: .video), videoInput.isReadyForMoreMediaData else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
+        var copy: CMSampleBuffer?
+        CMSampleBufferCreateCopyWithNewTiming(
+            allocator: nil, sampleBuffer: last, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleBufferOut: &copy
+        )
+        guard let copy else { return }
+        timeline.record(videoInput.append(copy), at: time, on: .video)
     }
 
     func appendSystemAudio(_ sampleBuffer: CMSampleBuffer) {
@@ -1153,10 +1265,12 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
         }
     }
 
-    func finishWriting() async throws {
+    func finishWriting(at stopTime: CMTime?) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 self.isFinishing = true
+                if let stopTime { self.repeatLastFrame(at: stopTime) }
+                self.lastScreenSample = nil
                 guard !self.timeline.failed, self.timeline.last[.video] != nil,
                       self.assetWriter.status == .writing else {
                     let reason = self.timeline.failed ? "Recording sample append failed." : "No video frames written."
@@ -1170,6 +1284,9 @@ final class RealTimeAssetSampleWriter: NSObject, SCStreamOutput, FinishableAsset
                 self.videoInput.markAsFinished()
                 self.systemAudioInput?.markAsFinished()
                 self.micAudioInput?.markAsFinished()
+                if stopTime != nil, let end = self.timeline.videoEnd(fps: self.fps) {
+                    self.assetWriter.endSession(atSourceTime: end)
+                }
 
                 self.assetWriter.finishWriting {
                     if self.assetWriter.status != .completed {

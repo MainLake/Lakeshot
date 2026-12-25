@@ -136,7 +136,7 @@ public struct LakeshotActionPill: View {
 
                 if let shortcutHint {
                     Text(shortcutHint)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(isProminent ? Color.white : .secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)

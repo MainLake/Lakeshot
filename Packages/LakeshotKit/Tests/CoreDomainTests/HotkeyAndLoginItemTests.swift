@@ -11,13 +11,16 @@ import Testing
 struct HotkeyAndLoginItemTests {
     // MARK: - Defaults
 
-    @Test("Factory shortcuts are ⌃⇧4 / ⌃⇧5 / ⌃⇧3 / ⌃⇧R and match Carbon key codes")
+    @Test("Factory shortcuts are ⌃⇧ plus 4 / 5 / 3 / R / T / S / E and match Carbon key codes")
     func factoryDefaults() {
         let expected: [GlobalHotkeyAction: (label: String, keyCode: Int)] = [
             .captureArea: ("⌃⇧4", kVK_ANSI_4),
             .captureWindow: ("⌃⇧5", kVK_ANSI_5),
             .captureFullscreen: ("⌃⇧3", kVK_ANSI_3),
-            .toggleRecording: ("⌃⇧R", kVK_ANSI_R)
+            .toggleRecording: ("⌃⇧R", kVK_ANSI_R),
+            .captureText: ("⌃⇧T", kVK_ANSI_T),
+            .captureScrolling: ("⌃⇧S", kVK_ANSI_S),
+            .recordArea: ("⌃⇧E", kVK_ANSI_E)
         ]
         #expect(expected.count == GlobalHotkeyAction.allCases.count)
 

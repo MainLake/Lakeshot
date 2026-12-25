@@ -604,7 +604,8 @@ struct PostRecordingCardPresentationTests {
             card = application.windows
                 .filter { !existingWindows.contains(ObjectIdentifier($0)) }
                 .compactMap { $0 as? NSPanel }
-                .first { $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }
+                // Tests running at the same time may have an on-screen message open, at a higher level.
+                .first { $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) && $0.level == .floating }
         }
         defer { card?.close() }
 

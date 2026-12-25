@@ -29,6 +29,8 @@ public struct FrozenDisplaySnapshot: Sendable {
 public protocol ScreenCaptureEngineProtocol: Sendable {
     /// Instant snapshot of the active display along with window geometry for freeze-frame selection.
     func prepareFrozenDisplaySnapshot() async throws -> FrozenDisplaySnapshot
+    /// Snapshots of every connected display, active display first, so a selection can start on any of them.
+    func prepareFrozenDisplaySnapshots() async throws -> [FrozenDisplaySnapshot]
     /// Lists all capturable windows (even those covered behind full-screen/maximized apps) with live preview thumbnails.
     func fetchOpenWindowsWithThumbnails() async throws -> [WindowDescriptor]
     /// Captures the entire active display directly via GPU-backed ScreenCaptureKit.
@@ -45,6 +47,12 @@ public protocol ScreenCaptureEngineProtocol: Sendable {
     func listCapturableApplications() async throws -> [CapturableApplication]
 }
 
+public extension ScreenCaptureEngineProtocol {
+    func prepareFrozenDisplaySnapshots() async throws -> [FrozenDisplaySnapshot] {
+        [try await prepareFrozenDisplaySnapshot()]
+    }
+}
+
 public protocol ScreenRecordingEngineProtocol: Sendable {
     var isRecording: Bool { get async }
     func availableMicrophones() async -> [AudioInputDevice]
@@ -55,6 +63,16 @@ public protocol ScreenRecordingEngineProtocol: Sendable {
     ) async throws
     /// Stops recording and returns all produced video file URLs (1 file for single/composed, 2+ files for separate ISO recording).
     func stopRecording() async throws -> [URL]
+    /// `handler` runs when macOS ends the capture by itself (display unplugged, sharing stopped by the user).
+    /// The recorded part is still available through `stopRecording()`.
+    func setInterruptionHandler(_ handler: @escaping @Sendable () -> Void) async
+    /// Call after opening or closing effect overlays while recording, so the video includes the current ones.
+    func refreshRecordedOverlays() async
+}
+
+public extension ScreenRecordingEngineProtocol {
+    func setInterruptionHandler(_ handler: @escaping @Sendable () -> Void) async {}
+    func refreshRecordedOverlays() async {}
 }
 
 public protocol ClipboardAndExportServiceProtocol: Sendable {

@@ -276,7 +276,7 @@ struct VideoTrimStudioView: View {
 
             VStack(spacing: 12) {
                 PlayerSurfaceView(player: model.player)
-                    .frame(minHeight: 240)
+                    .frame(minHeight: 110)
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: LakeshotTheme.cornerRadiusMedium, style: .continuous))
                     .overlay(
@@ -312,7 +312,7 @@ struct VideoTrimStudioView: View {
                 .padding(.vertical, 10)
                 .background(LakeshotTheme.panelBackground)
         }
-        .frame(minWidth: 720, minHeight: 640)
+        .frame(minWidth: 720, minHeight: 500)
     }
 
     // MARK: Sections
@@ -377,6 +377,7 @@ struct VideoTrimStudioView: View {
             .buttonStyle(.plain)
             .keyboardShortcut(.space, modifiers: [])
             .help(model.isPlaying ? "Pause" : "Play the selected range")
+            .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
 
             Text("\(RecordingSummaryFormatter.preciseClock(model.playheadSeconds)) / \(RecordingSummaryFormatter.preciseClock(model.durationSeconds))")
                 .font(.system(size: 12, weight: .medium, design: .monospaced))
@@ -592,17 +593,16 @@ struct VideoTrimStudioView: View {
                 Text(title)
                     .font(.system(size: 12.5, weight: .semibold))
             }
-            .foregroundStyle(isProminent ? Color.white : LakeshotTheme.accentPrimary)
+            .foregroundStyle(isDisabled ? Color.secondary : isProminent ? Color.white : LakeshotTheme.accentPrimary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: LakeshotTheme.cornerRadiusSmall, style: .continuous)
-                    .fill(isProminent ? AnyShapeStyle(LakeshotTheme.brandGradient) : AnyShapeStyle(LakeshotTheme.accentPrimary.opacity(0.14)))
+                    .fill(isDisabled ? AnyShapeStyle(Color.primary.opacity(0.08)) : isProminent ? AnyShapeStyle(LakeshotTheme.brandGradient) : AnyShapeStyle(LakeshotTheme.accentPrimary.opacity(0.14)))
             )
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
     }
 }
 

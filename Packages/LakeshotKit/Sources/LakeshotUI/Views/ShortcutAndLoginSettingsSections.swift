@@ -7,10 +7,13 @@ import SwiftUI
 extension GlobalHotkeyAction {
     var settingsTitle: String {
         switch self {
-        case .captureArea: return "Capture Area (Freeze-Frame + Pixel Loupe)"
-        case .captureWindow: return "Open Visual Window Capture Studio"
+        case .captureArea: return "Capture Area"
+        case .captureWindow: return "Capture Window"
         case .captureFullscreen: return "Capture Fullscreen"
         case .toggleRecording: return "Start / Stop Screen Recording"
+        case .captureText: return "Copy Text (OCR)"
+        case .captureScrolling: return "Scrolling Capture"
+        case .recordArea: return "Record Area"
         }
     }
 }
@@ -153,7 +156,7 @@ struct GlobalShortcutsSettingsSection: View {
                     recorder.toggleRecording(for: action, coordinator: coordinator)
                 } label: {
                     Text(fieldText(for: action, isRecording: isRecording))
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(isRecording ? LakeshotTheme.accentPrimary : Color.primary)
                         .frame(minWidth: 108)
                         .padding(.horizontal, 8)

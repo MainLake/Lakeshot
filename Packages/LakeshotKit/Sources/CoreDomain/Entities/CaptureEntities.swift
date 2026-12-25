@@ -162,7 +162,7 @@ public enum ImageExportFormat: String, Sendable, CaseIterable, Codable {
         switch self {
         case .png: return "PNG (Lossless)"
         case .jpeg: return "JPEG (Compact)"
-        case .heic: return "HEIC (Apple Silicon High Efficiency)"
+        case .heic: return "HEIC (Smallest files)"
         }
     }
 }

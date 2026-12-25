@@ -370,7 +370,7 @@ private enum Patterns {
     static let authorizationScheme = make(#"\b(?:bearer|basic)\s+([A-Za-z0-9\-._~+/]{20,}=*)"#, caseInsensitive: true)
 
     static let knownTokens: [NSRegularExpression] = [
-        make(notInWord + #"sk-[A-Za-z0-9_\-]{16,}"#),                       // OpenAI / Anthropic style
+        make(notInWord + #"sk-[A-Za-z0-9_\-]{16,}"#),                       // "sk-" prefixed API keys
         make(notInWord + #"[spr]k_(?:live|test)_[A-Za-z0-9]{10,}"#),        // Stripe
         make(notInWord + #"gh[pousr]_[A-Za-z0-9]{20,}"#),                   // GitHub
         make(notInWord + #"github_pat_[A-Za-z0-9_]{20,}"#),
